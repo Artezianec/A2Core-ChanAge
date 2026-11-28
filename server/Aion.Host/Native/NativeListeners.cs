@@ -235,33 +235,27 @@ public abstract class NativeListener(int port, ushort greetingTag, NativeOptions
     {
         var list = bodies as IReadOnlyList<byte[]> ?? bodies.ToList();
         if (list.Count == 0) return;
-        if (WireContext.IsModern) list = list.Select(ProtocolTranslation.ToClient).ToList();
-        foreach (var body in list)
-            if (body.Length >= 2) FlowLog.Packet("S2C", (ushort)(body[0] | body[1] << 8), body.Length);
-        if (list.Count == 1)
-        {
-            await stream.WriteAsync(NativeFraming.Frame(list[0]), ct);
-            return;
-        }
+        var modern = WireContext.IsModern;
         var size = 0;
-        foreach (var body in list)
+        for (var i = 0; i < list.Count; i++)
         {
+            var body = list[i];
             if (body.Length == 0) throw new ArgumentException("Body must be non-empty", nameof(bodies));
-            size += NativeVarint.Encode((uint)(body.Length + 4)).Length + body.Length;
+            size += NativeVarint.EncodedLength((uint)(body.Length + 4)) + body.Length;
         }
         var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(size);
         try
         {
             var at = 0;
-            foreach (var body in list)
+            for (var i = 0; i < list.Count; i++)
             {
-                var head = NativeVarint.Encode((uint)(body.Length + 4));
-                head.CopyTo(buffer, at);
-                at += head.Length;
+                var body = modern ? ProtocolTranslation.ToClient(list[i]) : list[i];
+                if (body.Length >= 2) FlowLog.Packet("S2C", (ushort)(body[0] | body[1] << 8), body.Length);
+                at += NativeVarint.Write(buffer.AsSpan(at), (uint)(body.Length + 4));
                 body.CopyTo(buffer, at);
                 at += body.Length;
             }
-            await stream.WriteAsync(buffer.AsMemory(0, size), ct);
+            await stream.WriteAsync(buffer.AsMemory(0, at), ct);
         }
         finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
     }
@@ -488,8 +482,10 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
         var authenticated = Options.Development;
         var chunk = new byte[8192];
         var backlog = new ClientFrameBacklog(cipher, detectClearOpcodes: clearOpcodeFraming);
+        using var tickTimer = new PeriodicTimer(TickInterval);
         Task<int>? pending = null;
         Task? wake = null;
+        Task<bool>? tick = null;
         var lastData = DateTimeOffset.UtcNow;
         var unanswered = new HashSet<int>();
         var diagnostics = services.GetService<HostDiagnostics>();
@@ -657,17 +653,20 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
                 }
                 pending ??= stream.ReadAsync(chunk, ct).AsTask();
                 wake ??= session.OutboxWaitAsync(ct);
-                var woken = await Task.WhenAny(pending, wake, Task.Delay(TickInterval, ct));
+                tick ??= tickTimer.WaitForNextTickAsync(ct).AsTask();
+                var woken = await Task.WhenAny(pending, wake, tick);
+                if (woken == tick)
+                {
+                    if (!await tick) return;
+                    tick = null;
+                    if (DateTimeOffset.UtcNow - lastData > Options.IdleTimeout) return;
+                    continue;   // the loop's clock above keeps the connection alive
+                }
                 if (woken == wake)
                 {
                     // Another session queued messages for this player: tick now (the tick drains the outbox) instead of in up to 50 ms.
                     wake = null;
                     continue;
-                }
-                if (woken != pending)
-                {
-                    if (DateTimeOffset.UtcNow - lastData > Options.IdleTimeout) return;
-                    continue;   // the loop's clock above keeps the connection alive
                 }
                 var read = await pending;
                 pending = null;

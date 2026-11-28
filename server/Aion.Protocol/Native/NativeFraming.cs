@@ -24,6 +24,21 @@ public static class NativeVarint
         throw new ProtocolException("Varint exceeds five bytes");
     }
 
+    public static int EncodedLength(uint value)
+    {
+        var len = 1;
+        while (value >= 0x80) { value >>= 7; len++; }
+        return len;
+    }
+
+    public static int Write(Span<byte> dest, uint value)
+    {
+        var i = 0;
+        while (value >= 0x80) { dest[i++] = (byte)((value & 0x7F) | 0x80); value >>= 7; }
+        dest[i++] = (byte)value;
+        return i;
+    }
+
     public static byte[] Encode(long value) => new PacketWriter(8).Varint(value).ToArray();
 }
 
@@ -114,8 +129,11 @@ public sealed class FrameBuffer
     public List<byte[]> Drain()
     {
         var frames = NativeFraming.Split(data.AsSpan(0, length), out var consumed);
-        data.AsSpan(consumed, length - consumed).CopyTo(data);
-        length -= consumed;
+        var remaining = length - consumed;
+        if (remaining > 0) data.AsSpan(consumed, remaining).CopyTo(data);
+        length = remaining;
+        // Release oversized buffers once drained so a single burst does not pin LOH memory for the session's lifetime.
+        if (length == 0 && data.Length > 65536) data = new byte[8192];
         return frames;
     }
 }
