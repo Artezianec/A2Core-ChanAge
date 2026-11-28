@@ -17,6 +17,9 @@ public sealed partial class GameSession
     /// <summary>Set when staff kicked this player: the connection closes after sending what is pending.</summary>
     public string? CloseReason { get; private set; }
 
+    /// <summary>Marks the connection for disconnect when its bounded outbound queue overflows.</summary>
+    internal void MarkOutboxOverflow() => CloseReason ??= "outbox_overflow";
+
     /// <summary>
     /// A notice in the middle of the screen (MessageType NormalNotice: HudType SpecialNotice, ~10 s). Client handler
     /// 0x8ff4eb0 (OBSERVED, research/local/notice-20261017): u16 font size (0 = the widget's 20), font colour for

@@ -3035,7 +3035,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         if (worldPlayer is not null)
         {
             options.World?.Online.Remove(playerKey);
-            while (worldPlayer.Outbox.TryDequeue(out _)) { }
+            worldPlayer.ClearOutbox();
         }
     }
 
@@ -3288,11 +3288,14 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     public MapInstance? SharedMap => worldPlayer?.Map;
 
     /// <summary>
-    /// Requests that are map work (see <see cref="SharedWorld"/>): position reports, pings and the cast brackets touch
-    /// only this player, its map and the players on it, so they run with the map's lock instead of the whole world.
+    /// Requests that are map work (see <see cref="SharedWorld"/>): position reports, pings, cast brackets and
+    /// session-local silent telemetry (0x3601 Tick_RQ, 0x3651, 0xFFA0/0xFFA1, 0xFFB3) touch only this player or its
+    /// map, so they run with the shared map lock instead of serializing the whole world.
     /// </summary>
     public static bool IsMapRequest(byte[] plain) =>
-        plain.Length >= 2 && (Opcode(plain) is 0x3602 || plain.Length == 2 && Opcode(plain) is 0x383a or 0x383c || PositionReport(plain) is not null);
+        plain.Length >= 2 && (Opcode(plain) is 0x3601 or 0x3602 or 0x3651 or 0xFFA0 or 0xFFA1 or ModernPackets.ClientKeyBindingInfoRt
+            || plain.Length == 2 && Opcode(plain) is 0x383a or 0x383c
+            || PositionReport(plain) is not null);
 
     /// <summary>
     /// Whether this tick has world work due (call holding at least the map's turn): GM/chat work posted from other
@@ -3571,7 +3574,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         replies.AddRange(await FieldEventsTickAsync(now, ct));   // GameSession.FieldEvents.cs: festival state changes, reward mail
         if (pendingAchievementPackets.Count > 0) { replies.AddRange(pendingAchievementPackets); pendingAchievementPackets.Clear(); }
         if (worldPlayer is not null)
-            while (worldPlayer.Outbox.TryDequeue(out var queued)) replies.Add(queued);
+            while (worldPlayer.TryDequeueOutbox(out var queued)) replies.Add(queued!);
         batchAchievementCountUpdates = false;
         CoalesceAchievementCountUpdates(replies);
         await CheckpointAsync(now, force: false, ct);

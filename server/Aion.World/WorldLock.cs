@@ -13,7 +13,7 @@ namespace Aion.World;
 /// </summary>
 public sealed class WorldLock
 {
-    readonly SemaphoreSlim turnstile = new(1, 1), roomEmpty = new(1, 1), readerMutex = new(1, 1);
+    readonly SemaphoreSlim turnstile = new(1, 1), roomEmpty = new(1, 1);
     int readers;
 
     public WorldLockStats Stats { get; } = new();
@@ -29,33 +29,27 @@ public sealed class WorldLock
 
     public void ExitExclusive()
     {
-        turnstile.Release();
         roomEmpty.Release();
+        turnstile.Release();
     }
 
     public async Task EnterSharedAsync(CancellationToken ct)
     {
         var started = Stopwatch.GetTimestamp();
         await turnstile.WaitAsync(ct);
-        turnstile.Release();
-        await readerMutex.WaitAsync(CancellationToken.None);
         try
         {
-            if (++readers == 1) await roomEmpty.WaitAsync(CancellationToken.None);
+            if (Interlocked.Increment(ref readers) == 1)
+                await roomEmpty.WaitAsync(CancellationToken.None);
         }
-        finally { readerMutex.Release(); }
+        finally { turnstile.Release(); }
         Stats.Waited(false, started);
     }
 
     public void ExitShared()
     {
-        // Held only for the counter: no shared turn is inside while the first one waits for the room.
-        readerMutex.Wait();
-        try
-        {
-            if (--readers == 0) roomEmpty.Release();
-        }
-        finally { readerMutex.Release(); }
+        // Lock-free, non-blocking release: never blocks a ThreadPool thread.
+        if (Interlocked.Decrement(ref readers) == 0) roomEmpty.Release();
     }
 }
 
