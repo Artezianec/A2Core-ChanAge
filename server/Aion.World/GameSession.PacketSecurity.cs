@@ -29,7 +29,7 @@ public sealed partial class GameSession
         try
         {
             var replies = await HandleAsync(plain, now, ct);
-            if (Dead && replies.Count == 0 && !SilentRequests.Contains(opcode) && PositionReport(plain) is null && !IsDeathHandledRequest(opcode))
+            if (Dead && replies.Count == 0 && !IsSilentClientOpcode(opcode) && PositionReport(plain) is null && !IsDeathHandledRequest(opcode))
                 ConnectionLog?.Invoke($"dead-state unanswered opcode 0x{opcode:x4} ({plain.Length} bytes)");
             return replies;
         }

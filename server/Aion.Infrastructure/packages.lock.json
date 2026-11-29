@@ -20,7 +20,8 @@
       "aion.protocol": {
         "type": "Project",
         "dependencies": {
-          "Aion.Application": "[1.0.0, )"
+          "Aion.Application": "[1.0.0, )",
+          "Aion.Core": "[1.0.0, )"
         }
       },
       "aion.world": {

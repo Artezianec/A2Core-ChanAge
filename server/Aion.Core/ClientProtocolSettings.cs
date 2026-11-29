@@ -58,6 +58,9 @@ public sealed record ClientProtocolSettings
     public bool PreferClearOpcodeFraming => Kind == ClientProtocolKind.V2012;
     public bool AcceptsVarintNpLogin => Kind is ClientProtocolKind.V2012 or ClientProtocolKind.V2013 or ClientProtocolKind.Auto;
     public bool Uses2012WorldEntryOpcodes => ProtocolProfileId == "26728906";
+
+    /// <summary>2.0.13 capture wire: compact EventFunc, u32 cutscene event ids, and 2.0.13 NpcAppear desc blocks.</summary>
+    public bool UsesOfficial2013Wire => Kind == ClientProtocolKind.V2013;
 }
 
 public enum ClientProtocolKind

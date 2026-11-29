@@ -126,7 +126,7 @@ public sealed partial class GameSession
             respawnAt.Remove(t.Key);
             seenNpcs.Add(t.Key);
             StaggerGaugeCombat.ResetGauge(t);
-            replies.AddRange(StaggerGaugeCombat.NpcAppearPackets(t.Appearance(), t));
+            replies.AddRange(StaggerGaugeCombat.NpcAppearPackets(QuestGatedAppear(t), t));
         }
         return replies;
     }

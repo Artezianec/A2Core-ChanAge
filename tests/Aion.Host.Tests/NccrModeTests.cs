@@ -6,14 +6,14 @@ namespace Aion.Host.Tests;
 public sealed class NccrModeTests
 {
     [Theory]
-    [InlineData(null, NccrMode.NotFound)]
-    [InlineData("", NccrMode.NotFound)]
+    [InlineData(null, NccrMode.Json)]
+    [InlineData("", NccrMode.Json)]
     [InlineData("notfound", NccrMode.NotFound)]
     [InlineData("Json", NccrMode.Json)]
     [InlineData("json", NccrMode.Json)]
     [InlineData("Empty200", NccrMode.Empty200)]
     [InlineData("empty200", NccrMode.Empty200)]
-    public void ParseNccrMode_defaults_to_NotFound(string? value, NccrMode expected) =>
+    public void ParseNccrMode_defaults_to_Json(string? value, NccrMode expected) =>
         Assert.Equal(expected, PlatformBootstrapEndpoints.ParseNccrMode(value));
 
     [Fact]

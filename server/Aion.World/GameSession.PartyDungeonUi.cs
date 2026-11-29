@@ -152,11 +152,15 @@ public sealed partial class GameSession
 
     static int TicketFailId(DungeonInfo room) => ContentTickets.UsesOf(MapEventData.IdOf(room)).FirstOrDefault(u => ContentTickets.Of(u.TicketId) is { Counted: true })?.TicketId ?? 0;
 
+    /// <summary>Dungeon types the expedition waiting-room UI can enter (party expeditions and solo seals, etc.).</summary>
+    static bool RoomDungeonUiEntry(DungeonInfo room) =>
+        room.Type is "Party" or "Seal" or "Awaken" or "Daily" or "BossChallenge" or "Growth";
+
     bool RoomEntryAllowed(DungeonInfo room, long now, out int ticketId, bool allowInCopy = false)
     {
         ticketId = 0;
         if ((!allowInCopy && instanceKey != 0) || resources is null || reloading || dead) return false;
-        if (MapEventData.Dungeon(room.Map) is null || room.Type != "Party") return false;
+        if (MapEventData.Dungeon(room.Map) is null || !RoomDungeonUiEntry(room)) return false;
         if (!IsAdmin && !MeetsEntry(room, now, out _)) { ticketId = TicketFailId(room); return false; }
         return true;
     }
@@ -219,6 +223,8 @@ public sealed partial class GameSession
         };
         dungeonRoom.AffixList.AddRange(settings.Affixes);
         social.DungeonRooms[key] = dungeonRoom;
+        if (room.MaxMember <= 1)
+            pendingPartyDungeonId = resolved;
         return [Reply(0), DungeonRoomInfoPacket(dungeonRoom, RoomInfoCreate)];
     }
 
@@ -435,7 +441,16 @@ public sealed partial class GameSession
     }
 
     /// <summary>0x3AD8 or 0x3A61: move everyone in the room into the same dungeon copy.</summary>
-    List<byte[]> PartyDungeonEnter(long now) => DungeonRoomStart(now);
+    List<byte[]> PartyDungeonEnter(byte[] plain, long now)
+    {
+        if (MyRoom is null && plain.Length >= 6)
+        {
+            var contentId = BitConverter.ToInt32(plain, 2);
+            if (MapEventData.Dungeon(contentId) is { } room && RoomDungeonUiEntry(room))
+                pendingPartyDungeonId = Expeditions.ResolveDungeonId(contentId, 0);
+        }
+        return DungeonRoomStart(now);
+    }
 
     List<byte[]> DungeonRoomStart(long now)
     {

@@ -1,0 +1,81 @@
+{
+  "source": "Official 2.0.13 EU Elyos capture (District 2 Surana + Dawn Legion Forward Base)",
+  "talk_variant_names": [
+    "Talk_L_Starter_InstanceLayer_1_31",
+    "Talk_L_Starter_InstanceLayer_1_32"
+  ],
+  "capture_npc_template_aliases": {
+    "2930020": 2931044
+  },
+  "hub_merchant_templates": [2930643],
+  "scenes": [
+    {
+      "name": "Cutscene_L_A_QM_1001",
+      "trigger": "world_enter",
+      "wait_client": false,
+      "follow_up": []
+    },
+    {
+      "name": "Cutscene_L_A_Seq_1271",
+      "trigger": "map_event_step",
+      "wait_client": true,
+      "follow_up": [
+        { "kind": "talk", "name": "Talk_L_Starter_InstanceLayer_1_01" },
+        { "kind": "tutorial", "name": "Tutorial_Basic_01" },
+        { "kind": "tutorial", "name": "Tutorial_Basic_02" }
+      ]
+    },
+    {
+      "name": "Cutscene_L_A_Seq_1278",
+      "trigger": "interact_env_volume",
+      "wait_client": true,
+      "follow_up": [
+        { "kind": "tutorial", "name": "Tutorial_Basic_03" },
+        { "kind": "talk", "name": "Talk_L_Starter_InstanceLayer_1_04" },
+        { "kind": "tutorial", "name": "Tutorial_Basic_05" },
+        { "kind": "talk", "name": "Talk_L_Starter_InstanceLayer_1_05" },
+        { "kind": "tutorial", "name": "Tutorial_Basic_06" },
+        { "kind": "talk", "name": "Talk_L_Starter_InstanceLayer_1_06" },
+        { "kind": "tutorial", "name": "Tutorial_Basic_04" },
+        { "kind": "talk", "name": "Talk_L_Starter_InstanceLayer_1_32", "variant": true },
+        { "kind": "talk", "name": "Talk_L_Starter_InstanceLayer_1_31", "variant": true }
+      ]
+    },
+    {
+      "name": "Cutscene_L_A_Seq_1273",
+      "trigger": "character_creation",
+      "wait_client": true,
+      "follow_up": [
+        { "kind": "tutorial", "name": "Tutorial_UI_EquipWeapon" },
+        { "kind": "tutorial", "name": "Tutorial_ForcedPopup_ControlMode_01" },
+        { "kind": "tutorial", "name": "Tutorial_UI_AutoUsePotion" }
+      ]
+    },
+    {
+      "name": "Cutscene_L_A_Seq_1274",
+      "trigger": "map_event_step",
+      "wait_client": true,
+      "follow_up": []
+    },
+    {
+      "name": "Cutscene_L_A_Seq_1280",
+      "trigger": "map_event_step",
+      "wait_client": false,
+      "follow_up": []
+    },
+    {
+      "name": "Cutscene_L_A_Seq_1281",
+      "trigger": "interact_env_volume",
+      "wait_client": true,
+      "follow_up": [
+        { "kind": "tutorial", "name": "Tutorial_UI_QuestAutoMove" }
+      ]
+    }
+  ],
+  "hub_quests": [
+    { "quest_id": 1100010, "code": "HQ1100010" },
+    { "quest_id": 1101010, "code": "HQ1101010", "giver_template": 2930020 },
+    { "quest_id": 1101011, "code": "HQ1101011" },
+    { "quest_id": 1101012, "code": "HQ1101012" }
+  ]
+}

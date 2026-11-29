@@ -708,7 +708,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             case DaevanionOpenAllNodeRq when plain.Length >= 6: return await DaevanionOpenAllNodeAsync(plain, ct);
             case DaevanionOpenRouteNodeRq when plain.Length >= 6: return await DaevanionOpenRouteNodeAsync(plain, ct);
             case BossChallengeEnterRq: return BossChallengeEnter(plain, now);
-            case PartyDungeonEnterRq: return PartyDungeonEnter(now);
+            case PartyDungeonEnterRq: return PartyDungeonEnter(plain, now);
             case DungeonRoomListRq: return DungeonRoomList(plain);
             case DungeonRoomCreateRq: return DungeonRoomCreate(plain, now);
             case DungeonRoomJoinRq: return DungeonRoomJoin(plain, now);
@@ -786,6 +786,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             case 0xe334 when CutsceneComplete(plain) is { } ended:
                 return await WithMapEventClearsFlushedAsync(MapEventCutsceneDone(ended.Name, ended.Key, now), ct);
             case 0x8d40: return [GamePackets.ClientOptionReply()];
+            case 0xffb3 when plain.Length == 182:
+                return [GamePackets.ClientStatusReportAck()];
             // UpdateClientEnvSetting_RQ (dev 0x397D): the RS and the settings echoed as the NT (CANDIDATE; not yet seen from our client).
             case 0x8d42 when plain.Length > 2: return [GamePackets.ClientEnvSettingReply(), [0x44, 0x8d, .. plain.AsSpan(2)]];
             // MoveToLoginServer_RQ (the character screen's back button; live 2026-10-19 unanswered, the client hung):
@@ -798,6 +800,18 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
                 // post-load legion entry query (0x8a1c), not here: an early 0x3659 in lobby/world burned
                 // unlockUpdateSent so first world entry never raised System_ContentsUnlocked (relog/teleport worked).
                 return [GamePackets.CommServerKeyReply()];
+            case GuildOpcodes.SendJoinRequestsRq when plain.Length >= 2:
+            {
+                if (await GuildRequestAsync(plain, ct) is { } legionReplies) return legionReplies;
+                var legion = new List<byte[]> { PacketWriter.Opcode(GuildOpcodes.SendJoinRequestsRs).U16(0).Varint(0).ToArray() };
+                if (InWorld && !legionEntryQueryDone)
+                {
+                    legionEntryQueryDone = true;
+                    legion.AddRange(UnlockUpdateOnce());
+                }
+                LogLegionJoinReply(0);
+                return legion;
+            }
             case 0xe34f when Store is null && !lobbyLoginSent:
                 // Login_RS resent from the lobby: its handler needs [A+0x428], absent when the
                 // instant game-login reply arrives, so the chat server key (Lime+0x80) stayed
@@ -1764,7 +1778,9 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         var replies = new List<byte[]> { GamePackets.ServerEnterMapPos(position ?? spawn?.Position ?? GamePackets.SpawnPosition) };
         if (deferredSpawn is { Count: > 0 } burst)
         {
-            replies.AddRange(burst);
+            var fresh = RefreshNpcAppearPackets(burst);
+            LogNpcEntryBurst(fresh, "load_complete_v13");
+            replies.AddRange(fresh);
             // The official burst ends with a target update (0x3835, the char with no target) after the last stat set.
             replies.Add(GamePackets.TargetUpdate(playerKey));
             deferredSpawn = null;
@@ -3328,7 +3344,9 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             if (nextSpawnAt == 0) nextSpawnAt = now + 12000;
             else if (now >= nextSpawnAt)
             {
-                replies.AddRange(burst);
+                var fresh = RefreshNpcAppearPackets(burst);
+                LogNpcEntryBurst(fresh, "deferred_spawn_tick");
+                replies.AddRange(fresh);
                 deferredSpawn = null;
             }
         }

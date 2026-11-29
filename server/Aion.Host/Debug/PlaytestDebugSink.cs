@@ -18,6 +18,7 @@ public sealed class PlaytestDebugSink : IPlaytestDebugSink, IAsyncDisposable
         0x5100, 0x5101, 0x5600,
         RidePackets.RideInit, RidePackets.GetOnRq, RidePackets.GetOnRs, RidePackets.GetOnNt,
         RidePackets.GetOffRq, RidePackets.GetOffRs, RidePackets.GetOffNt,
+        0x3641, GuildOpcodes.SendJoinRequestsRs,
     ];
     static readonly HashSet<string> ConsoleActionKinds = new(StringComparer.Ordinal)
     {
@@ -29,7 +30,7 @@ public sealed class PlaytestDebugSink : IPlaytestDebugSink, IAsyncDisposable
         "move_reject",
         // Diagnostics for unknown client requests (were file-only, so live console logs never showed them).
         "unhandled_packet", "container_slot_extend",
-        "ncguard_http",
+        "ncguard_http", "npc_entry_burst", "legion_join_reply",
     };
 
     readonly DebugOptions options;

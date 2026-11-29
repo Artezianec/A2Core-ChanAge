@@ -2072,9 +2072,9 @@ Check((await bob.HandleAsync(new PacketWriter().U16(0xe214).U8(1).U8(0).I64(0).I
 Check((await bob.HandleAsync([0x8f, 0xe2, 0, 2, 0], Now))[0][0] == 0x90, "a gear preset switch is answered (0xe290, then the preset update)");
 Check((await bob.HandleAsync([0x48, 0xe3], Now)).Single()[0] == 0x49, "push rewards: none (0xe349)");
 Check((await bob.HandleAsync(new PacketWriter().U16(0x3651).F32(3000).ToArray(), Now)).Count == 0, "the view-radius report needs no reply");
-// NCGuardData_RQ 0xe259 stays unanswered: the replayed official 0xe25a made the client flood requests and drop (live 2026-10-24/25).
-Check(GameSession.SilentRequests.Contains(0xe259) && (await bob.HandleAsync(new PacketWriter().U16(0xe259).U8(0).ToArray(), Now)).Count == 0,
-      "0xe259 is silent: the anti-cheat request gets no reply");
+// NCGuardData_RQ 0xe259: 2.0.9 stays silent; 2.0.13 gets a minimal empty 0xe25a ack (not the entry blob replay).
+Check(GameSession.IsSilentClientOpcode(0xe259) && (await bob.HandleAsync(new PacketWriter().U16(0xe259).U8(0).ToArray(), Now)).Count == 0,
+      "0xe259 is silent on 2.0.9: the anti-cheat request gets no reply");
 // The requests the host had logged unanswered (journal 2026-10-17): answered empty, or placed on the silent list.
 Check((await bob.HandleAsync([0x12, 0xe2], Now)).Single().SequenceEqual(new byte[] { 0x13, 0xe2, 0, 0, 0 }), "message-card block list: none (0xe213)");
 {
