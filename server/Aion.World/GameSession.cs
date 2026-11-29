@@ -1980,8 +1980,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
                 EquipItemLevel = armed, HighestTotalItemLevel = armed,
                 CombatPower = combatPower,
                 SubzoneId = Subzones.SubzoneIdAt(mapId, at),
-                V13 = WireContext.Current == WireVersion.V213,
-                Abnormals = WireContext.Current == WireVersion.V213
+                V13 = ProtocolWireProfile.Uses2013GameWire,
+                Abnormals = ProtocolWireProfile.Uses2013GameWire
                     ? V13EntryAbnormals.Select(e => new AbnormalWire(e.Uid, e.Id, -1, 4102412400000,
                         CasterKey: playerKey, Level: 1, RangeBase: at)).ToArray()
                     : [],

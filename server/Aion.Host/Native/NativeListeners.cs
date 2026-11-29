@@ -549,7 +549,11 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
                             var worldLogin = header is 0xD456 or 0x4BAF or 0x8CFD;
                             ClientIdentity identity;
                             try { identity = header == 0x3613 ? ClientIdentity.Parse(plain, game: true) : ClientIdentity.ParseWorld(plain); }
-                            catch (ProtocolException) { Logger.LogInformation("Native game closed: rejected"); return; }
+                            catch (ProtocolException error)
+                            {
+                                Logger.LogInformation("Native game closed: rejected (parse: {Reason})", error.Message);
+                                return;
+                            }
                             if (headless.TryGameSession(identity, clientAddress))
                             {
                                 authenticated = true;
@@ -557,9 +561,14 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
                             }
                             else
                             {
-                                session.Store = await AuthenticateAsync(plain, ct, worldLogin);
+                                var (store, rejectStep) = await AuthenticateAsync(plain, ct, worldLogin, clientAddress);
+                                session.Store = store;
                                 if (session.Store is { } opened && turn is not null) session.Store = TurnStore.Wrap(opened, turn);
-                                if (session.Store is null) { Logger.LogInformation("Native game closed: rejected"); return; }
+                                if (session.Store is null)
+                                {
+                                    Logger.LogInformation("Native game closed: rejected ({Step})", rejectStep ?? "open");
+                                    return;
+                                }
                             // Keep the address on the platform account lookup (auth.platform_client_context lasts 15 minutes)
                             // for the whole session: later balances calls (the client's Quna counter) still name this account.
                                 if (clientAddress is not null && services.GetService<IPlatformSecondaryAuth>() is { } platformAuth)
@@ -732,44 +741,66 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
     }
 
     /// <summary>The game login check with its outcome counted for the diagnostics API (the check itself is unchanged).</summary>
-    async Task<INativeCharacterStore?> AuthenticateAsync(byte[] plain, CancellationToken ct, bool worldLogin = false)
+    async Task<(INativeCharacterStore? Store, string? RejectStep)> AuthenticateAsync(byte[] plain, CancellationToken ct, bool worldLogin, IPAddress? clientAddress)
     {
-        var (store, outcome) = await OpenStoreAsync(plain, ct, worldLogin);
+        var (store, outcome, step) = await OpenStoreAsync(plain, ct, worldLogin, clientAddress);
         services.GetService<HostDiagnostics>()?.Login(HostDiagnostics.NativeGame, outcome);
-        return store;
+        return (store, step);
     }
 
-    async Task<(INativeCharacterStore?, HostDiagnostics.Outcome)> OpenStoreAsync(byte[] plain, CancellationToken ct, bool worldLogin = false)
+    async Task<(INativeCharacterStore?, HostDiagnostics.Outcome, string? RejectStep)> OpenStoreAsync(byte[] plain, CancellationToken ct, bool worldLogin, IPAddress? clientAddress)
     {
         const HostDiagnostics.Outcome failed = HostDiagnostics.Outcome.Failed;
         var sessions = services.GetService<IWorldSessions>();
-        if (sessions is null) return (null, failed);
+        if (sessions is null) return (null, failed, "sessions_unconfigured");
         ClientIdentity identity;
         try
         {
             var opcode = plain.Length >= 2 ? plain[0] | plain[1] << 8 : 0;
             identity = opcode == 0x3613 ? ClientIdentity.Parse(plain, game: true) : ClientIdentity.ParseWorld(plain);
         }
-        catch (ProtocolException) { return (null, failed); }
+        catch (ProtocolException error)
+        {
+            Logger.LogInformation("Native game login rejected at parse: {Reason}", error.Message);
+            return (null, failed, $"parse: {error.Message}");
+        }
         var (wireAccount, grant) = identity.Session();
+        var ticket = identity.AuthnToken;
+        if (!worldLogin && services.GetService<IClientHandoff>() is { } handoff)
+        {
+            var launch = services.GetService<LaunchPairing>()?.Resolve(clientAddress);
+            var resolved = await handoff.ResolveLoginTicketAsync(ticket, Options.WorldId, launch, clientAddress, Options.Development, ct);
+            if (resolved is not null) ticket = resolved;
+        }
         // 2.0.12's 0xD456 has the login grant but not the 64-hex ticket; open the world session
-        // from the single-use grant. 2.0.6's 0x3613 keeps the strict ticket + grant path.
-        var opened = worldLogin
-            ? await sessions.OpenByGrantAsync(wireAccount, grant, Options.WorldId, ct)
-            : await sessions.OpenAsync(identity.AuthnToken, wireAccount, grant, Options.WorldId, ct);
-        if (opened is null) return (null, failed);
+        // from the single-use grant. 2.0.6's 0x3613 keeps the strict ticket + grant path, with
+        // a grant-only retry when ticket validation fails (handoff is still single-use).
+        var opened = await NativeGameWorldSessionOpen.OpenAsync(
+            sessions, worldLogin, ticket, wireAccount, grant, Options.WorldId, Logger, ct);
+        if (opened is null)
+        {
+            Logger.LogInformation(
+                "Native game login rejected at open: worldLogin={WorldLogin} wire={Wire} grant={GrantShape} ticket={TicketShape}",
+                worldLogin, wireAccount, ClientIdentity.DescribeCredentialShape(grant),
+                ClientIdentity.DescribeCredentialShape(ticket));
+            return (null, failed, worldLogin ? "open_by_grant" : "open");
+        }
         // The login port (maybe another process) recorded the picked row's race for this world's lobby.
         if (opened.Race is { } race && services.GetService<WorldChoices>() is { } choices)
             choices.Pick(wireAccount.ToString(System.Globalization.CultureInfo.InvariantCulture), race);
         var who = await sessions.ValidateAsync(opened.Token, ct);
-        if (who is null) return (null, failed);
+        if (who is null)
+        {
+            Logger.LogInformation("Native game login rejected at validate");
+            return (null, failed, "validate");
+        }
         if (services.GetService<Aion.Host.Authentication.ServerControl>() is { } control && await control.LoginBlockedAsync(who.Account.AccountId, ct) is { } blocked)
         {
             Logger.LogInformation("Native game login refused: {Reason}", blocked);
-            return (null, HostDiagnostics.Outcome.Refused);
+            return (null, HostDiagnostics.Outcome.Refused, "refused");
         }
         return (new ServiceNativeCharacterStore(opened.Token, who, sessions, services.GetRequiredService<IWireCharacterRepository>(),
             services.GetRequiredService<IGameplayStore>(), services.GetRequiredService<CharacterPersistenceService>(),
-            services.GetService<IQunaWallet>(), services.GetService<IMileageWallet>()), HostDiagnostics.Outcome.Succeeded);
+            services.GetService<IQunaWallet>(), services.GetService<IMileageWallet>()), HostDiagnostics.Outcome.Succeeded, null);
     }
 }
