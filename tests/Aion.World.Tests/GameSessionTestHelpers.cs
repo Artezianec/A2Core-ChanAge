@@ -31,9 +31,14 @@ public static class GameSessionTestHelpers
         return start < 0 ? [] : list.Skip(start).Take(4).Select(Op).Select(o => (int)o).ToArray();
     }
 
-    /// <summary>Tick until scheduled skill hits land (default: first row at NpcAi.HitDelayMs).</summary>
-    public static Task<List<byte[]>> AfterSkillHitsAsync(GameSession session, long castAtMs, int extraMs = NpcAi.HitDelayMs + 80) =>
-        session.TickAsync(castAtMs + extraMs);
+    /// <summary>Tick until scheduled skill hits land and cast follow-up on the posted queue is drained (#701).</summary>
+    public static async Task<List<byte[]>> AfterSkillHitsAsync(GameSession session, long castAtMs, int extraMs = NpcAi.HitDelayMs + 80)
+    {
+        var landAt = castAtMs + extraMs;
+        var land = await session.TickAsync(landAt);
+        var posted = await session.TickAsync(landAt + 200);
+        return land.Concat(posted).ToList();
+    }
 
     /// <summary>Login, create Light hero, select wire id, enter world (0x3622).</summary>
     public static async Task<GameSession> EnterWorldAsync(FakeCharacterStore store, long now, int level = 55, Random? rng = null)

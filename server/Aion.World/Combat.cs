@@ -88,6 +88,9 @@ public sealed class Target
     public int GroggyMax { get; set; }
     public int GroggyEnergy { get; set; }
 
+    /// <summary>Self-buff abnormals on 0x3641 (VeilJewel veil, etc.) from NpcData skills with no damage row.</summary>
+    public IReadOnlyList<AbnormalWire>? SpawnAbnormals { get; init; }
+
     /// <summary>A custom NPC (staff dashboard: NPCs) this target places; null for every other NPC.</summary>
     public Aion.Application.Gameplay.CustomNpc? Custom { get; init; }
 
@@ -100,11 +103,17 @@ public sealed class Target
     /// <summary>Monster-family ERelationshipEntity values.</summary>
     public bool Hostile => Relationship is 6 or 11 or 16 or 17 or 18 or 19 or 20 or 21;
 
-    public NpcAppearance Appearance() => new(Key, NpcId, Position, Direction, Hp, HpMax, Level, Relationship, AppearNonAggressive ? false : Aggressive, Dead,
-        UniqueKey, SocialAction, SocialStart, Walking && !Dead,
-        MoveState: Air ? NpcAppearance.FlyingOnAirStop : (byte)0, MoveSubstate: Air ? (byte)2 : (byte)0,
-        Abnormals: AirMonster ? [new AbnormalWire(1, AirPassiveAbnormal, -1, PermanentExpiry, CasterKey: Key, RangeBase: Position)] : null,
-        ParentKey: OwnerKey, Parent: OwnerDesc);
+    public NpcAppearance Appearance()
+    {
+        IReadOnlyList<AbnormalWire>? abnormals = AirMonster
+            ? [new AbnormalWire(1, AirPassiveAbnormal, -1, PermanentExpiry, CasterKey: Key, RangeBase: Position)]
+            : SpawnAbnormals;
+        return new(Key, NpcId, Position, Direction, Hp, HpMax, Level, Relationship, AppearNonAggressive ? false : Aggressive, Dead,
+            UniqueKey, SocialAction, SocialStart, Walking && !Dead,
+            MoveState: Air ? NpcAppearance.FlyingOnAirStop : (byte)0, MoveSubstate: Air ? (byte)2 : (byte)0,
+            Abnormals: abnormals,
+            ParentKey: OwnerKey, Parent: OwnerDesc);
+    }
 
     /// <summary>0x3641 wire for a player's elemental spirit (official masked layout).</summary>
     public NpcAppearance SummonWireAppearance(int ownerKey) =>
@@ -308,7 +317,10 @@ public static class Combat
     public const int OfficialCompanionHp = 999_999;
 
     /// <summary>A spawn's HP: an explicit NpcData value (including official 999999 companion HP), else the level curve.</summary>
-    public static int HpFor(NpcSpawn spawn) => spawn.HpMax > 0 ? spawn.HpMax : EncounterHp(spawn.Level, spawn.SubType, spawn.Grade);
+    public static int HpFor(NpcSpawn spawn) =>
+        spawn.HpMax > 0 ? spawn.HpMax
+        : NpcAppearPresentation.UsesOfficialCompanionHp(spawn) ? OfficialCompanionHp
+        : EncounterHp(spawn.Level, spawn.SubType, spawn.Grade);
 
     /// <summary>Level-and-rank HP, ignoring an official 999999 companion sentinel.</summary>
     public static int EncounterHp(int level, string subType, int grade) =>
@@ -374,14 +386,21 @@ public static class Combat
             var spawn = spawns[index];
             var hp = HpFor(spawn);
             var key = keyBase + index;
+            var position = new Vector3d(spawn.Position[0], spawn.Position[1], spawn.Position[2]);
+            var direction = NpcAppearPresentation.ResolveSpawnYaw(spawn);
+            var walking = NpcAppearPresentation.PatrolWalkingAtAppear(spawn);
+            var spawnAbnormals = NpcAppearPresentation.SpawnAppearAbnormals(key, position, spawn.Skills ?? [], data,
+                spawn.Air && spawn.SubType.EndsWith("Monster", StringComparison.Ordinal));
             targets[key] = new Target
             {
-                Key = key, Name = spawn.Name, Hp = hp, HpMax = hp, Position = new Vector3d(spawn.Position[0], spawn.Position[1], spawn.Position[2]),
-                NpcId = spawn.NpcId, Level = spawn.Level, Direction = spawn.Yaw, Relationship = spawn.Relationship,
+                Key = key, Name = spawn.Name, Hp = hp, HpMax = hp, Position = position,
+                NpcId = spawn.NpcId, Level = spawn.Level, Direction = direction, Relationship = spawn.Relationship,
                 Aggressive = spawn.Aggressive, WalkSpeed = spawn.WalkSpeed, RunSpeed = spawn.RunSpeed, Radius = spawn.Radius,
                 Function = spawn.Function, Aggro = spawn.Aggro, Skills = spawn.Skills ?? [], NoRotation = spawn.NoRotation,
                 UniqueKey = spawn.UniqueKey, SpawnRespawnMs = spawn.SpawnRespawnMs,
                 SocialAction = spawn.SocialAction, SocialStart = spawn.SocialAction != 0 ? StartedAt : 0, Route = spawn.Route,
+                Walking = walking,
+                SpawnAbnormals = spawnAbnormals,
                 Air = spawn.Air, AirMonster = spawn.Air && spawn.SubType.EndsWith("Monster", StringComparison.Ordinal), DamageScale = DamageScale(spawn.SubType, spawn.Grade),
                 SubType = spawn.SubType, Grade = spawn.Grade, TemplateGroggyMax = spawn.GroggyGuardMax,
                 Defense = NpcDefense(spawn.Level, spawn.SubType, spawn.Grade, data.BaseStats("Gladiator", spawn.Level).GetValueOrDefault("Defense")),

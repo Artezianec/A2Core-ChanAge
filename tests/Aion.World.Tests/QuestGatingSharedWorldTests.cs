@@ -57,13 +57,17 @@ public sealed class QuestGatingSharedWorldTests
         Assert.Contains(2100002, session.Quests!.OpenKillNpcIds());
         session.Teleport(1010, GameSessionTestHelpers.MapStartOrDefault(1010), Now + 10);
         await session.HandleAsync(new PacketWriter().U16(0x3622).I32(1).ToArray(), Now + 20);
+        _ = session.QuestWorldGatingForTests(Now + 30);
         var prey = session.Targets!.Values.First(t => t.NpcId == 2100002);
         var skillId = DamageSkillId();
         var hp = prey.Hp;
         prey.Hp = 1;
+        await MapEventScenarioHelpers.SyncPositionAsync(session, prey.Position with { X = prey.Position.X + 100 }, Now + 40);
+        prey = session.Targets!.Values.First(t => t.Key == prey.Key);
         var castAt = Now + 50;
         await session.HandleAsync(CastAt(skillId, prey), castAt);
         await GameSessionTestHelpers.AfterSkillHitsAsync(session, castAt, MapEventScenarioHelpers.SkillHitsLandMs(skillId));
+        prey = session.Targets!.Values.First(t => t.Key == prey.Key);
         Assert.True(prey.Dead || session.Quests!.Get("HQ1102020")!.Goals.Any(g => g > 0),
             "current-step KillNpc must be damageable even when other quests gate the same template on later steps");
     }
@@ -74,16 +78,23 @@ public sealed class QuestGatingSharedWorldTests
         var (early, ready) = await TwoPlayersOnPoetaAsync();
         await AdvanceToStepAsync(early, "HQ1101018", 2);
         await AdvanceToStepAsync(ready, "HQ1101018", 4);
+        _ = early.QuestWorldGatingForTests(Now + 50);
+        _ = ready.QuestWorldGatingForTests(Now + 50);
         var watch = early.Targets!.Values.First(t => t.NpcId == 2290017);
         var skillId = DamageSkillId();
         var hp = watch.Hp;
+        await MapEventScenarioHelpers.SyncPositionAsync(early, watch.Position with { X = watch.Position.X + 80 }, Now + 80);
+        await MapEventScenarioHelpers.SyncPositionAsync(ready, watch.Position with { X = watch.Position.X + 80 }, Now + 80);
+        watch = early.Targets!.Values.First(t => t.Key == watch.Key);
         var earlyCast = Now + 100;
         await early.HandleAsync(CastAt(skillId, watch), earlyCast);
         await GameSessionTestHelpers.AfterSkillHitsAsync(early, earlyCast, MapEventScenarioHelpers.SkillHitsLandMs(skillId));
+        watch = early.Targets!.Values.First(t => t.Key == watch.Key);
         Assert.Equal(hp, watch.Hp);
         var readyCast = Now + 200;
         await ready.HandleAsync(CastAt(skillId, watch), readyCast);
         await GameSessionTestHelpers.AfterSkillHitsAsync(ready, readyCast, MapEventScenarioHelpers.SkillHitsLandMs(skillId));
+        watch = early.Targets!.Values.First(t => t.Key == watch.Key);
         Assert.True(watch.Hp < hp || watch.Dead);
     }
 

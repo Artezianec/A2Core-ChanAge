@@ -21,9 +21,13 @@ public sealed partial class GameSession
             }
         }
         replies.AddRange(RespawnOpenInstanceLayerBosses(now));
+        RestoreReshowableConsumptions();
+        if (position is { } gatingAt && !DeferEnvObjectSpawnsForLoad)
+            replies.AddRange(ObjectVisibility(gatingAt, now));
         replies.AddRange(SyncQuestEnvInteractFlags());
         replies.AddRange(SyncMapEventEnvInteractFlags());
         replies.AddRange(EnsureIllusionCavaliersAshar(now));
+        replies.AddRange(EnsureAwakenedHopeBarracksCaelid(now));
         if (questLog?.Get("HQ1102070") is { Status: QuestLog.Incomplete, Step: 2 } && worldMap == DreamCrossroadMap)
             replies.AddRange(IllusionCavaliersWakeInRecoveryRoom(now));
         if (worldPlayer?.Map is { } map) SyncSharedMapAiKillPreserve(map);
@@ -133,8 +137,9 @@ public sealed partial class GameSession
 
     NpcAppearance QuestGatedAppear(Target t)
     {
+        var hidden = questLog?.PendingKillNpcIds().Contains(t.NpcId) == true;
         var appear = SessionAppear(t);
-        if (questLog?.PendingKillNpcIds().Contains(t.NpcId) == true)
+        if (hidden)
         {
             var ab = new AbnormalWire(1, QuestUntargetableAbnormal, -1, Target.PermanentExpiry, CasterKey: t.Key, RangeBase: t.Position);
             appear = appear with { Abnormals = [ab] };
@@ -230,6 +235,10 @@ public sealed partial class GameSession
 
     /// <summary>Tests: the appear packets this session would send after a quest step change.</summary>
     internal List<byte[]> QuestWorldGatingForTests(long now) => ApplyQuestWorldGating(now);
+
+    /// <summary>Tests: env spawn/despawn pass at the current position without movement.</summary>
+    internal List<byte[]> ObjectVisibilityAtPlayer(long now) =>
+        position is { } at ? ObjectVisibility(at, now) : [];
 
     /// <summary>Npc template ids whose damage must survive NPC leash reset on this map.</summary>
     internal HashSet<int> OpenKillNpcIdsForSharedAi()

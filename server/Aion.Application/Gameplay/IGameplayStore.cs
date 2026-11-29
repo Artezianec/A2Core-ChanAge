@@ -559,6 +559,10 @@ public interface IGameplayStore
     Task<AdminCatalogPage> AdminCatalogAsync(VerifiedAccount actor, string query, string? category, int offset, int limit, CancellationToken ct = default);
     // Quests of an owned character; null when not owned.
     Task<IReadOnlyList<QuestRecord>?> QuestsAsync(VerifiedAccount account, Guid character, CancellationToken ct = default);
+    Task<IReadOnlyList<QuestEnvironmentUseRecord>> QuestEnvironmentUsesAsync(VerifiedAccount account, Guid character, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<QuestEnvironmentUseRecord>>([]);
+    Task<bool> SaveQuestEnvironmentUseAsync(VerifiedAccount account, Guid character, QuestEnvironmentUseRecord use, CancellationToken ct = default) =>
+        Task.FromResult(false);
     // Insert or update one quest by code (uid assigned on insert); the stored record.
     Task<QuestRecord> SaveQuestAsync(VerifiedAccount account, Guid character, QuestRecord quest, CancellationToken ct = default);
     /// <summary>One transaction for several quest upserts (same semantics as repeated SaveQuestAsync).</summary>

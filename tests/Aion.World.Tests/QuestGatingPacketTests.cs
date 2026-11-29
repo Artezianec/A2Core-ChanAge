@@ -55,15 +55,19 @@ public sealed class QuestGatingPacketTests
         watch = session.Targets!.Values.First(t => t.NpcId == 2290017);
         Assert.False(watch.Dead);
         Assert.True(watch.Hp > 0);
+        _ = session.QuestWorldGatingForTests(Now + 1500);
         var cls = GameData.Embedded.Profile(1, 1)!.Class;
         var skillId = GameData.Embedded.LearnedSkills(cls, session.Level)
             .Select(s => s.SkillId).First(id => GameData.Embedded.Skill(id)?.Damage.Length > 0);
         watch.Hp = watch.HpMax;
+        await MapEventScenarioHelpers.SyncPositionAsync(session, watch.Position with { X = watch.Position.X + 80 }, Now + 1800);
+        watch = session.Targets!.Values.First(t => t.Key == watch.Key);
         var cast = new PacketWriter().U16(0x3800).U16(16).I32(skillId).U8(2).Varint(watch.Key).F32(0)
             .Vec3(watch.Position).U8(9).ToArray();
         var castAt = Now + 2000;
         await session.HandleAsync(cast, castAt);
         await GameSessionTestHelpers.AfterSkillHitsAsync(session, castAt, MapEventScenarioHelpers.SkillHitsLandMs(skillId));
+        watch = session.Targets!.Values.First(t => t.Key == watch.Key);
         Assert.True(watch.Hp < watch.HpMax || watch.Dead);
     }
 

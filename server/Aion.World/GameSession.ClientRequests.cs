@@ -1,4 +1,3 @@
-using Aion.Core;
 using Aion.Protocol.Native;
 
 namespace Aion.World;
@@ -17,18 +16,15 @@ public sealed partial class GameSession
 
     /// <summary>
     /// Client packets that expect no reply: ClientTime_RT 0x3601 (i64 client ms), UpdateVisibleLen_RQ 0x3651 (f32 view
-    /// radius, no RS in the protocol), CustomizingStart/End_RT 0xe34f/0xe350, NCGuardData_RQ 0xe259 on 2.0.9 (official
-    /// is silent; replaying the captured entry 0xe25a made 2.0.9 flood hundreds of requests) and the 0xffa0/0xffa1 pair.
-    /// 2.0.13 gets a minimal 0xe25a ack per request instead (see <see cref="GamePackets.NcGuardDataAck"/>).
+    /// radius, no RS in the protocol), CustomizingStart/End_RT 0xe34f/0xe350, NCGuardData_RQ 0xe259 (official capture:
+    /// silent in-session on 2.0.9 and 2.0.13; replaying 0xe25a per burst floods requests or self-disconnects — entry
+    /// uses <see cref="GamePackets.NcGuardData"/> once at world load only) and the 0xffa0/0xffa1 pair.
     /// </summary>
     public static readonly IReadOnlySet<int> SilentRequests = new HashSet<int> { 0x3601, 0x3651, 0xe34f, 0xe350, 0xffa0, 0xffa1 };
 
-    static bool NcGuardExpectsSilentReply =>
-        !ClientProtocolRuntime.Current.UsesOfficial2013Wire;
-
-    /// <summary>Op codes the host must not log as unanswered (includes 0xe259 on 2.0.9 only).</summary>
+    /// <summary>Op codes the host must not log as unanswered (includes in-session 0xe259 on every wire).</summary>
     public static bool IsSilentClientOpcode(int opcode) =>
-        SilentRequests.Contains(opcode) || opcode == 0xe259 && NcGuardExpectsSilentReply;
+        SilentRequests.Contains(opcode) || opcode == 0xe259;
 
     /// <summary>
     /// The official reply to a RetrieveMyLatestSeasonRanking_RQ, pushed at the world entry (#462 of capture 20261013-144836):
@@ -71,9 +67,8 @@ public sealed partial class GameSession
                 return replies;
             }
             case 0xe259:
-                LogNcGuardDataRequest(plain, ClientProtocolRuntime.Current.UsesOfficial2013Wire ? "ack" : "silent");
-                if (NcGuardExpectsSilentReply) return [];
-                return [GamePackets.NcGuardDataAck()];
+                LogNcGuardDataRequest(plain, "silent");
+                return [];
             // Reports without a reply (SilentRequests).
             case 0x3651 or 0x3601 or 0xe350 or 0xffa0 or 0xffa1:
                 return [];

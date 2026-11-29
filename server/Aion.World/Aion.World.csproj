@@ -71,6 +71,7 @@
     <EmbeddedResource Include="../../tools/data/teleport-artifacts.json" LogicalName="teleport-artifacts.json" />
     <EmbeddedResource Include="../../tools/data/subzones.json" LogicalName="subzones.json" />
     <EmbeddedResource Include="../../tools/data/world-objects.json" LogicalName="world-objects.json" />
+    <EmbeddedResource Include="../../tools/data/envobj-supplements.json" LogicalName="envobj-supplements.json" />
     <EmbeddedResource Include="../../tools/data/world-pools.json" LogicalName="world-pools.json" />
     <EmbeddedResource Include="../../tools/data/monolith-table.json" LogicalName="monolith-table.json" />
     <EmbeddedResource Include="../../tools/data/map-events.json" LogicalName="map-events.json" />

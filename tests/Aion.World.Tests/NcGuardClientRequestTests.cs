@@ -9,23 +9,33 @@ namespace Aion.World.Tests;
 public sealed class NcGuardClientRequestTests : IDisposable
 {
     readonly ClientProtocolSettings previous = ClientProtocolRuntime.Current;
+    readonly WireVersion previousWire = WireContext.Current;
 
     static byte[] RequestSample => new PacketWriter().U16(0xe259).U8(0).ToArray();
 
     [Fact]
-    public async Task E259_is_silent_on_209_and_returns_minimal_ack_on_2013()
+    public async Task E259_is_silent_in_session_on_v209_and_v213_wire()
     {
-        var store = new FakeCharacterStore();
         ClientProtocolRuntime.Initialize(ClientProtocolSettings.Parse("2.0.9"));
-        var session = await GameSessionTestHelpers.EnterWorldAsync(store, 1);
+        WireContext.Current = WireVersion.V209;
+        var session = await GameSessionTestHelpers.EnterWorldAsync(new FakeCharacterStore(), 1);
         Assert.True(GameSession.IsSilentClientOpcode(0xe259));
         Assert.Empty(await session.HandleAsync(RequestSample, 2));
 
-        ClientProtocolRuntime.Initialize(ClientProtocolSettings.Parse("2.0.13"));
-        Assert.False(GameSession.IsSilentClientOpcode(0xe259));
-        var replies = await session.HandleAsync(RequestSample, 3);
-        Assert.Single(replies);
-        Assert.Equal(GamePackets.NcGuardDataAck(), replies[0]);
+        WireContext.Current = WireVersion.V213;
+        Assert.True(GameSession.IsSilentClientOpcode(0xe259));
+        Assert.Empty(await session.HandleAsync(RequestSample, 3));
+    }
+
+    [Fact]
+    public async Task E259_on_v213_wire_stays_silent_when_host_protocol_is_209()
+    {
+        ClientProtocolRuntime.Initialize(ClientProtocolSettings.Parse("2.0.9"));
+        WireContext.Current = WireVersion.V209;
+        var session = await GameSessionTestHelpers.EnterWorldAsync(new FakeCharacterStore(), 10);
+        WireContext.Current = WireVersion.V213;
+        Assert.True(GameSession.IsSilentClientOpcode(0xe259));
+        Assert.Empty(await session.HandleAsync(RequestSample, 11));
     }
 
     [Fact]
@@ -38,5 +48,9 @@ public sealed class NcGuardClientRequestTests : IDisposable
         Assert.Equal((byte)0, ack[4]);
     }
 
-    public void Dispose() => ClientProtocolRuntime.Initialize(previous);
+    public void Dispose()
+    {
+        ClientProtocolRuntime.Initialize(previous);
+        WireContext.Current = previousWire;
+    }
 }

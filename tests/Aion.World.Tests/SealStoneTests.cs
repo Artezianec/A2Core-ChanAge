@@ -50,6 +50,7 @@ public sealed class SealStoneTests
         Assert.True(spent > 0);
         Assert.Equal(1000 - spent, store.Items.Single(i => i.TemplateId == Shard).Quantity);
         Assert.Contains(replies, p => GameSessionTestHelpers.Op(p) == 0x561b);
+        Assert.Contains(replies, p => GameSessionTestHelpers.Op(p) == 0x3802);
         Assert.True(plainDamage > 0);
         Assert.True(damage > plainDamage, $"boosted {damage} vs plain {plainDamage}");
     }

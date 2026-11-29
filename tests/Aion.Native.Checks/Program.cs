@@ -1258,9 +1258,8 @@ Check(lobbyBody[0] == 0x26 && lobbyBody[1] == 0x36 && lobbyBody[4] == 1 && lobby
 Check((await staffSession.HandleAsync([0x17, 0x36], Now)).Single().SequenceEqual(new byte[] { 0x18, 0x36, 0, 0 }),
       "the character screen's back button (MoveToLoginServer_RQ 0x3617) gets MoveToLoginServer_RS 0x3618 result 0");
 var cancelCreateLobby = await staffSession.HandleAsync([0x25, 0x36, 0], Now);
-Check(cancelCreateLobby.Count == 2 && cancelCreateLobby[0][0] == 0x26 && cancelCreateLobby[0][1] == 0x36 && cancelCreateLobby[0][4] == 1
-      && cancelCreateLobby[1][0] == 0x16 && cancelCreateLobby[1][1] == 0x3a,
-      "Lobby_RQ with a slot byte (cancel out of creation) answers 0x3626 and 0x3A16 like a plain lobby return");
+Check(cancelCreateLobby.Count == 1 && cancelCreateLobby[0][0] == 0x26 && cancelCreateLobby[0][1] == 0x36 && cancelCreateLobby[0][4] == 1,
+      "Lobby_RQ with a slot byte (cancel out of creation) answers 0x3626 with the stored lobby list");
 await staffSession.HandleAsync(new PacketWriter().U16(0x361f).Varint(staffStore.States[0].WireId << 16).I32(0).Vec3(Vector3d.Zero).ToArray(), Now);
 var again = await staffSession.HandleAsync(new PacketWriter().U16(0x3622).I32(1).ToArray(), Now);
 Check(staffSession.InWorld && staffSession.CharacterName == "Player1" && again.Any(b => b[0] == 0x33 && b[1] == 0x36), "selecting again re-enters the world");
@@ -2072,7 +2071,7 @@ Check((await bob.HandleAsync(new PacketWriter().U16(0xe214).U8(1).U8(0).I64(0).I
 Check((await bob.HandleAsync([0x8f, 0xe2, 0, 2, 0], Now))[0][0] == 0x90, "a gear preset switch is answered (0xe290, then the preset update)");
 Check((await bob.HandleAsync([0x48, 0xe3], Now)).Single()[0] == 0x49, "push rewards: none (0xe349)");
 Check((await bob.HandleAsync(new PacketWriter().U16(0x3651).F32(3000).ToArray(), Now)).Count == 0, "the view-radius report needs no reply");
-// NCGuardData_RQ 0xe259: 2.0.9 stays silent; 2.0.13 gets a minimal empty 0xe25a ack (not the entry blob replay).
+// NCGuardData_RQ 0xe259: in-session bursts stay silent on every wire (official capture); entry blob is separate at world load.
 Check(GameSession.IsSilentClientOpcode(0xe259) && (await bob.HandleAsync(new PacketWriter().U16(0xe259).U8(0).ToArray(), Now)).Count == 0,
       "0xe259 is silent on 2.0.9: the anti-cheat request gets no reply");
 // The requests the host had logged unanswered (journal 2026-10-17): answered empty, or placed on the silent list.

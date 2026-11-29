@@ -148,7 +148,7 @@ public sealed partial class GameSession
             Note($"cube {o.Name} opened on map {worldMap}{(keyRow is null ? "" : $" with key {keyRow.TemplateId}")}: "
                  + string.Join(", ", items.Select(i => $"{i.ItemId} x{i.Count}")));
         }
-        replies.AddRange(await CreditUseEnvObjQuestAsync(o.Env, ct));
+        replies.AddRange(await CreditUseEnvObjQuestAsync(o.Env, index, o, ct));
         replies.AddRange(Achieve("UseEnvObjSpawnerName", 1, e => e.Has(o.Name), now));
         replies.AddRange(Achieve("UseEnvObj", 1, e => e.Envs?.Contains(o.Env) == true, now));
         return replies;
@@ -170,7 +170,7 @@ public sealed partial class GameSession
             GamePackets.InteractEnvObjCompleted(key, playerKey), GamePackets.InteractEnvObjFinishState(key),
             GamePackets.InteractEnvObjAvailableState(key), GamePackets.InteractEnvObjReply(key),
         };
-        replies.AddRange(await CreditUseEnvObjQuestAsync(o.Env, ct));
+        replies.AddRange(await CreditUseEnvObjQuestAsync(o.Env, index, o, ct));
         replies.AddRange(Achieve("UseEnvObjSpawnerName", 1, e => e.Has(o.Name), now));
         replies.AddRange(Achieve("UseEnvObj", 1, e => e.Envs?.Contains(o.Env) == true, now));
         WorldPools.RiftShown(worldMap, index, o, now, out var openedAt);

@@ -176,7 +176,10 @@ public sealed partial class GameSession
         if (boxCooldown.Group != "None" && now < itemCooldowns.GetValueOrDefault(boxCooldown.Group)) return Fail();
         count = (int)Math.Min(Math.Clamp(count, 1, Math.Max(1, Boxes.MaxOpen(group))), row.Quantity);
         select = WeaponSkinBoxSelectIndex(select, group, row.TemplateId);
-        if (count < 1 || Boxes.Roll(group, select, count, rng) is not { } rolled) return Fail();
+        var rolled = group == "Box_Package_RandomShop_Skin_A_s_02_b"
+            ? Boxes.RollRandomShopSkinChest(className, count, rng)
+            : Boxes.Roll(group, select, count, rng);
+        if (count < 1 || rolled is not { Count: > 0 }) return Fail();
         var rewards = options.Rates.WithKinah(rolled);
         var done = await Stored(async () => await store.ConsumeAndGrantAsync(character, row.InstanceId, row.Revision, count, rewards, ct) ? [[]] : []);
         if (done.Count == 0) return Fail();
@@ -701,8 +704,14 @@ public sealed partial class GameSession
     }
 
     /// <summary>0x9001 CharGetOnRide_RQ {i32 ride} (0: the default ride): an owned ride is mounted and shown to others.</summary>
-    async Task<List<byte[]>> GetOnRideAsync(int requested, CancellationToken ct)
+    async Task<List<byte[]>> GetOnRideAsync(int requested, long now, CancellationToken ct)
     {
+        var replies = LeaveCombatIfTimedOut(now);
+        if (inCombat)
+        {
+            LogMountRefusal("in_combat", requested, contentsUnlocked: rideContentsUnlocked);
+            return [.. replies, RidePackets.GetOnReply(playerKey, 1, requested)];
+        }
         if (resources is null || dead || !SubzoneAllowsRideNow())
         {
             LogMountRefusal(resources is null || dead ? "dead_or_no_resources" : "subzone_forbidden", requested, contentsUnlocked: rideContentsUnlocked);
@@ -723,12 +732,12 @@ public sealed partial class GameSession
                 LogMountRefusal(MountRefusalReason(ride), requested, ride, souls, rideContentsUnlocked);
                 return [.. acquired, RidePackets.GetOnReply(playerKey, 1, requested)];
             }
-            return [.. acquired, .. MountAck(ride)];
+            return [.. replies, .. acquired, .. MountAck(ride)];
         }
         if (!rideContentsUnlocked && OwnsAnyRide())
-            return [.. UnlockRideContentsIfNeeded(), .. MountAck(ride)];
+            return [.. replies, .. UnlockRideContentsIfNeeded(), .. MountAck(ride)];
         // Live client retries 0x9001 while WaitGetOnComplete; always re-ack (never toggle dismount on repeat).
-        return MountAck(ride);
+        return [.. replies, .. MountAck(ride)];
     }
 
     /// <summary>0x9004 CharGetOffRide_RQ {bool by swap}.</summary>
