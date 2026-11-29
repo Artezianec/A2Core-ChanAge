@@ -1,3 +1,4 @@
+using Aion.Core;
 using Aion.Protocol.Native;
 
 namespace Aion.World;
@@ -322,6 +323,29 @@ public sealed partial class GameSession
     void LogContainerSlotExtend(byte container, int costIdx, int result, int extensionCount, string reason) =>
         PlaytestDebug.Action("container_slot_extend",
             ("container", container), ("costIdx", costIdx), ("result", result), ("extensionCount", extensionCount), ("reason", reason));
+
+    /// <summary>PlaytestDebug: counts outbound 0x3641/0x8a1d and the first three NpcAppear full hex bodies at world entry.</summary>
+    void LogNpcEntryBurst(IReadOnlyList<byte[]> packets, string phase)
+    {
+        if (PlaytestDebug.Sink is not { Actions: true }) return;
+        var appears = packets.Where(p => p.Length >= 2 && (p[0] | p[1] << 8) == 0x3641).ToList();
+        var legion = packets.Count(p => p.Length >= 2 && (p[0] | p[1] << 8) == GuildOpcodes.SendJoinRequestsRs);
+        var samples = new List<string>();
+        foreach (var body in appears.Take(3))
+            samples.Add(Convert.ToHexString(body));
+        PlaytestDebug.Action("npc_entry_burst",
+            ("phase", phase),
+            ("npcAppearCount", appears.Count),
+            ("legionJoinRsCount", legion),
+            ("protocol", ClientProtocolRuntime.Current.VersionId),
+            ("wire", WireContext.Current.ToString()),
+            ("sampleNpcAppearHex", string.Join("|", samples)));
+    }
+
+    void LogLegionJoinReply(int joinListCount) =>
+        PlaytestDebug.Action("legion_join_reply",
+            ("joinListCount", joinListCount),
+            ("legionEntryQueryDone", legionEntryQueryDone));
 
     readonly HashSet<(ushort Opcode, int Length)> loggedUnhandledPackets = [];
 

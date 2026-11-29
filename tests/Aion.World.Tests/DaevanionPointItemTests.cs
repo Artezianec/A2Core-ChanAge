@@ -44,6 +44,30 @@ public sealed class DaevanionPointItemTests
     }
 
     [Fact]
+    public async Task Named_daevanion_crystal_use_effect_grants_points()
+    {
+        const int daevanionCrystal = 531900003;
+        Assert.Equal("GetDaevanionPoint", RewardBoxes.Embedded.Use(daevanionCrystal)!.Effect);
+        var store = new FakeCharacterStore();
+        store.Items.Add(FakeCharacterStore.BagItem(daevanionCrystal, 1, 903));
+        var session = new GameSession(GameData.Embedded, new GameSessionOptions { WorldId = store.WorldId }, new Random(5))
+        {
+            Store = store,
+        };
+        await session.HandleAsync(GameSessionTestHelpers.Login(), Now);
+        await session.HandleAsync(Create(6, "DaevanionNamed"), Now);
+        store.States[0] = store.States[0] with { Progress = store.States[0].Progress with { Level = 20 } };
+        var wireId = store.States[0].WireId;
+        await session.HandleAsync(new PacketWriter().U16(0x361f).Varint((uint)wireId << 16).I32(0).Vec3(Vector3d.Zero).ToArray(), Now);
+        await session.HandleAsync(new PacketWriter().U16(0x3622).I32(1).ToArray(), Now + 1);
+        await GameSessionTestHelpers.LoadInventoryAsync(session, Now + 2);
+        var before = session.DaevanionAvailableForTests(1);
+        var replies = await session.HandleAsync(new PacketWriter().U16(RidePackets.ItemUseRq).I64(903).ToArray(), Now + 3);
+        Assert.Equal(0, replies[0][2]);
+        Assert.Equal(before + 1, session.DaevanionAvailableForTests(1));
+    }
+
+    [Fact]
     public async Task ItemUseByItemID_0x5614_grants_daevanion_and_battle_crystal_points()
     {
         const int morphCrystal = 531360003;

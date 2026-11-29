@@ -1278,7 +1278,7 @@ public sealed partial class GameSession : IMapEventHost
     /// <summary>A spawner's NPC as it appears when the map event starts it: reason NpcSpawn (OBSERVED), with its spawn act when known.</summary>
     NpcAppearance SpawnAppearance(Target t)
     {
-        var appear = t.Appearance() with { Reason = NpcAppearance.NpcSpawnReason };
+        var appear = SessionAppear(t) with { Reason = NpcAppearance.NpcSpawnReason };
         if (!ObservedSpawnActs.TryGetValue(t.NpcId, out var act)) return appear;
         appear = appear with { SpawnAct = act.Act };
         return act.Abnormal == 0 ? appear : appear with

@@ -49,6 +49,7 @@ public sealed partial class GameSession
             {
                 var replies = new List<byte[]> { PacketWriter.Opcode(GuildOpcodes.SendJoinRequestsRs).U16(0).Varint(0).ToArray() };
                 if (!legionEntryQueryDone) { legionEntryQueryDone = true; replies.AddRange(UnlockUpdateOnce()); }
+                LogLegionJoinReply(0);
                 return replies;
             }
             return null;
@@ -63,6 +64,7 @@ public sealed partial class GameSession
                 foreach (var row in sent) WriteJoinSentEntry(w, row);
                 var replies = new List<byte[]> { w.ToArray() };
                 if (!legionEntryQueryDone) { legionEntryQueryDone = true; replies.AddRange(UnlockUpdateOnce()); }
+                LogLegionJoinReply(sent.Count);
                 return replies;
             }
             case GuildOpcodes.RecvJoinRequestsRq when plain.Length == 2:

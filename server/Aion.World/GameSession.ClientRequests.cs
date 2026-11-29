@@ -1,3 +1,4 @@
+using Aion.Core;
 using Aion.Protocol.Native;
 
 namespace Aion.World;
@@ -16,12 +17,18 @@ public sealed partial class GameSession
 
     /// <summary>
     /// Client packets that expect no reply: ClientTime_RT 0x3601 (i64 client ms), UpdateVisibleLen_RQ 0x3651 (f32 view
-    /// radius, no RS in the protocol), CustomizingStart/End_RT 0xe34f/0xe350, NCGuardData_RQ 0xe259 (opaque guard data,
-    /// research/e259-ncguard.md) and the 0xffa0/0xffa1 pair (no struct; 0xffa1 every 30 s). Not logged as unanswered.
-    /// 0xe259 stays unanswered: replaying the official 0xe25a (2026-10-24) made the client flood hundreds of requests and
-    /// drop the connection 10-50 s later in every long session (live 2026-10-24/25); unanswered it sent 4-7 per session.
+    /// radius, no RS in the protocol), CustomizingStart/End_RT 0xe34f/0xe350, NCGuardData_RQ 0xe259 on 2.0.9 (official
+    /// is silent; replaying the captured entry 0xe25a made 2.0.9 flood hundreds of requests) and the 0xffa0/0xffa1 pair.
+    /// 2.0.13 gets a minimal 0xe25a ack per request instead (see <see cref="GamePackets.NcGuardDataAck"/>).
     /// </summary>
-    public static readonly IReadOnlySet<int> SilentRequests = new HashSet<int> { 0x3601, 0x3651, 0xe34f, 0xe350, 0xe259, 0xffa0, 0xffa1 };
+    public static readonly IReadOnlySet<int> SilentRequests = new HashSet<int> { 0x3601, 0x3651, 0xe34f, 0xe350, 0xffa0, 0xffa1 };
+
+    static bool NcGuardExpectsSilentReply =>
+        !ClientProtocolRuntime.Current.UsesOfficial2013Wire;
+
+    /// <summary>Op codes the host must not log as unanswered (includes 0xe259 on 2.0.9 only).</summary>
+    public static bool IsSilentClientOpcode(int opcode) =>
+        SilentRequests.Contains(opcode) || opcode == 0xe259 && NcGuardExpectsSilentReply;
 
     /// <summary>
     /// The official reply to a RetrieveMyLatestSeasonRanking_RQ, pushed at the world entry (#462 of capture 20261013-144836):
@@ -63,10 +70,10 @@ public sealed partial class GameSession
                     replies.AddRange(BeginNpcInteraction((int)target, now));
                 return replies;
             }
-            // NCGuardData_RQ: official server is silent (see research/e259-ncguard.md).
             case 0xe259:
-                LogNcGuardDataRequest(plain);
-                return [];
+                LogNcGuardDataRequest(plain, ClientProtocolRuntime.Current.UsesOfficial2013Wire ? "ack" : "silent");
+                if (NcGuardExpectsSilentReply) return [];
+                return [GamePackets.NcGuardDataAck()];
             // Reports without a reply (SilentRequests).
             case 0x3651 or 0x3601 or 0xe350 or 0xffa0 or 0xffa1:
                 return [];
@@ -74,11 +81,11 @@ public sealed partial class GameSession
         return null;
     }
 
-    void LogNcGuardDataRequest(byte[] plain)
+    void LogNcGuardDataRequest(byte[] plain, string replyMode)
     {
         if (PlaytestDebug.Sink is not { Actions: true }) return;
         var summary = NcGuardPacketDiagnostics.Summarize(plain, 0xe259);
-        var fields = summary.Select(kv => (kv.Key, kv.Value)).Append(("reply", (object?)"silent")).ToArray();
+        var fields = summary.Select(kv => (kv.Key, kv.Value)).Append(("reply", (object?)replyMode)).ToArray();
         PlaytestDebug.Action("ncguard_packet", fields);
     }
 }

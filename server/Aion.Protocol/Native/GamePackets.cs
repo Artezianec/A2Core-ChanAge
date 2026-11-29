@@ -1039,6 +1039,12 @@ public static class GamePackets
     /// <summary>0xe25a NCGuardData_RS: result 0 + the opaque 212-byte guard blob (2.0.13 entry).</summary>
     public static byte[] NcGuardData() => Convert.FromHexString("5ae20000d4011400000000000e001800040008000c00100014000e000000be6c3d0edcd68d72900000007800000004000000800000004d451e8c87106b25f45151616ea9a0ce8326aaf26ad3c82df1ba918efd0ade845dceb7be26087010f06f68e7cd60959a7a01bb83ac5de623a3f06876b11c0831472618638007b148ca4cf73a1974712d1baa5cc8400f9861b3627eda950632fd4d13960739d5fa8e904943e271630eba11ad9f84ae9bb48893d805d1efbfdf2a20000000733abe782a9b02868441dbf5e880efac83466a4d42b70dfe0ec6a19fd0a3293f");
 
+    /// <summary>0xe25a in-session ack: result 0 and an empty guard vector (varint 0). 2.0.13 replies to 0xe259 bursts; the captured entry blob must not be replayed per request (2.0.9 flood).</summary>
+    public static byte[] NcGuardDataAck() => PacketWriter.Opcode(0xe25a).U16(0).Varint(0).ToArray();
+
+    /// <summary>0xffb4 ack for periodic 2.0.13 client status report 0xffb3 (CANDIDATE: u16 result until official capture confirms).</summary>
+    public static byte[] ClientStatusReportAck() => PacketWriter.Opcode(0xffb4).U16(0).ToArray();
+
     /// <summary>0x3656 CharCombatPowerUpdate_NT: current and highest combat power (usmap: two i64).</summary>
     public static byte[] CharCombatPowerUpdate(long combatPower, long highestCombatPower) =>
         PacketWriter.Opcode(0x3656).I64(combatPower).I64(highestCombatPower).ToArray();
@@ -1171,11 +1177,31 @@ public static class GamePackets
     /// </summary>
     public static byte[] NpcAppear(NpcAppearance npc, uint? spawnTag = null)
     {
+        var bodyAfterKey = WriteNpcAppearLegacyBodyAfterKey(npc, spawnTag);
+        if (NpcAppearUsesV13Wire)
+            return Official2013Packets.NpcAppear(npc, spawnTag, bodyAfterKey);
         var social = npc.SocialAction != 0 && !npc.Dead;
         var moveState = npc.Walking ? (byte)2 : npc.MoveState;
         var mask = 0x2004 | (npc.Aggressive ? 0x08 : 0) | (moveState != 0 ? 0x01 : 0) | (npc.MoveSubstate != 0 ? 0x02 : 0) | (social ? 0x0C00 : 0)
             | (npc.SpawnAct != 0 ? 0x1000 : 0) | (npc.ParentKey != 0 ? 0x10 : 0) | (npc.Parent is null ? 0 : 0x20);
-        var w = PacketWriter.Opcode(0x3641).Varint(npc.Key).U16(mask).U8(0).U32((uint)npc.NpcId).U8(0).U8(2)
+        var w = PacketWriter.Opcode(0x3641).Varint(npc.Key);
+        w.Raw(bodyAfterKey.AsSpan(0, 2)); // mask u16
+        w.U8(0);
+        w.Raw(bodyAfterKey.AsSpan(2));
+        return w.ToArray();
+    }
+
+    internal static bool NpcAppearUsesV13Wire =>
+        Official2013Packets.Active || WireContext.Current == WireVersion.V213;
+
+    /// <summary>Legacy 2.0.9 NpcAppear body after the entity key (mask through trailer).</summary>
+    static byte[] WriteNpcAppearLegacyBodyAfterKey(NpcAppearance npc, uint? spawnTag)
+    {
+        var social = npc.SocialAction != 0 && !npc.Dead;
+        var moveState = npc.Walking ? (byte)2 : npc.MoveState;
+        var mask = (ushort)(0x2004 | (npc.Aggressive ? 0x08 : 0) | (moveState != 0 ? 0x01 : 0) | (npc.MoveSubstate != 0 ? 0x02 : 0) | (social ? 0x0C00 : 0)
+            | (npc.SpawnAct != 0 ? 0x1000 : 0) | (npc.ParentKey != 0 ? 0x10 : 0) | (npc.Parent is null ? 0 : 0x20));
+        var w = new PacketWriter().U16(mask).U8(0).U32((uint)npc.NpcId).U8(0).U8(2)
             .Vec3(npc.Position).F32(npc.Direction).U16(HeadingU16(npc.Direction)).U8(npc.Dead ? 0 : 1)
             .Varint(npc.Hp).Varint(npc.HpMax);
         foreach (var v in new[] { 100, 100, 0, 0, 0, 0, 100, 100, 1, 0, 0, 0, 0 }) w.I32(v);
@@ -1190,7 +1216,8 @@ public static class GamePackets
         w.U8(0).I32(npc.Level);
         if (social) w.I32(npc.SocialAction).U8(1).I32(0).I64(npc.SocialStart);
         if (npc.SpawnAct != 0) w.I32(npc.SpawnAct);
-        return w.U32(spawnTag ?? (npc.UniqueKey != 0 ? npc.UniqueKey : (uint)npc.Key)).U8(0).ToArray();
+        w.U32(spawnTag ?? (npc.UniqueKey != 0 ? npc.UniqueKey : (uint)npc.Key)).U8(0);
+        return w.ToArray();
     }
 
     /// <summary>Official PC summon 0x3641 field block (13 i32 stats after HP varints).</summary>

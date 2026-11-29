@@ -482,11 +482,7 @@ public sealed partial class GameSession
     async Task<List<byte[]>?> UseDaevanionPointItemAsync(INativeCharacterStore store, Guid character, ItemState row, ItemUse use, bool reply, CancellationToken ct, int useCount = 1)
     {
         useCount = (int)Math.Clamp((long)useCount, 1L, Math.Min(row.Quantity, int.MaxValue));
-        (int PointType, int Amount)? grant = Daevanion.ItemGrant(row.TemplateId);
-        if (grant is null && use.Values is [var pointText, var amountText, ..]
-            && int.TryParse(pointText, out var pointType) && int.TryParse(amountText, out var amount) && amount > 0)
-            grant = (pointType, amount);
-        if (grant is not { } g) return null;
+        if (ResolveDaevanionPointGrant(row.TemplateId, use) is not { } g) return null;
         var total = g.Amount * useCount;
         var consumed = await Stored(async () => await store.ConsumeItemAsync(character, row.InstanceId, row.Revision, useCount, ct) ? [[]] : []);
         if (consumed.Count == 0) return null;

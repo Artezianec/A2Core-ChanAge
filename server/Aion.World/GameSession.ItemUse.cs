@@ -7,8 +7,20 @@ public sealed partial class GameSession
 {
   static readonly Dictionary<string, int> DaevanionCrystalPointTypes = new(StringComparer.OrdinalIgnoreCase)
   {
-    ["daevanion_crystal"] = 1, ["ConquestCrystal"] = 5, ["DaevanionPointConquest"] = 5, ["battle_crystal"] = 5,
+    ["daevanion_crystal"] = 1, ["DaevanionCrystal"] = 1,
+    ["ConquestCrystal"] = 5, ["DaevanionPointConquest"] = 5,
+    ["battle_crystal"] = 5, ["BattleCrystal"] = 5, ["DaevanionPointBattle"] = 5,
   };
+
+  /// <summary>Item.dat UseEffect values name the crystal in prose or by point-type id (tools/data/boxes.json).</summary>
+  static (int PointType, int Amount)? ResolveDaevanionPointGrant(int templateId, ItemUse? use)
+  {
+    if (Daevanion.ItemGrant(templateId) is { } table) return table;
+    if (use?.Values is not [var pointText, var amountText, ..] || !int.TryParse(amountText, out var amount) || amount <= 0)
+      return null;
+    if (int.TryParse(pointText, out var pointType)) return (pointType, amount);
+    return DaevanionCrystalPointTypes.TryGetValue(pointText, out pointType) ? (pointType, amount) : null;
+  }
 
   /// <summary>CANDIDATE exp per template when Item.dat does not export a second UseEffectValue (see tools/data/boxes.json).</summary>
   static readonly Dictionary<int, int> BattlePassExpByItem = new()
@@ -126,11 +138,7 @@ public sealed partial class GameSession
   async Task<List<byte[]>?> UseFixDaevanionPointItemAsync(INativeCharacterStore store, Guid character, ItemState row, ItemUse use, bool reply, long _, CancellationToken ct, int useCount)
   {
     useCount = (int)Math.Clamp((long)useCount, 1L, Math.Min(row.Quantity, int.MaxValue));
-    (int PointType, int Amount)? grant = Daevanion.ItemGrant(row.TemplateId);
-    if (grant is null && use.Values is [var crystal, var amountText, ..]
-        && DaevanionCrystalPointTypes.TryGetValue(crystal, out var pointType) && int.TryParse(amountText, out var amount) && amount > 0)
-      grant = (pointType, amount);
-  if (grant is not { } g) return null;
+    if (ResolveDaevanionPointGrant(row.TemplateId, use) is not { } g) return null;
     var total = g.Amount * useCount;
     var consumed = await Stored(async () => await store.ConsumeItemAsync(character, row.InstanceId, row.Revision, useCount, ct) ? [[]] : []);
     if (consumed.Count == 0) return null;

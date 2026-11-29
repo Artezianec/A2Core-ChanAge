@@ -615,7 +615,7 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
                     if (header is 0xe240 or 0xe242 or (>= 0x4000 and <= 0x40ff) or 0x8d0a or 0x8d0c or 0x8d0e or 0x8d2b or 0x8c02 or 0x8c04 or 0x9230 or 0x9236 or 0x5622 or 0x5624 or 0x3830 or 0xe28f or (>= 0x8a00 and <= 0x8ab6) or (>= 0x8d30 and <= 0x8d3f) or (>= 0x8d6e and <= 0x8d7d) or 0x3636
                         or 0x3712 or 0x3713 or 0x9700 or 0x383f or 0x3841 or 0x3843 or (>= 0xe030 and <= 0xe03f) && unanswered.Add(header + 0x10000))
                         Logger.LogInformation("Native game quest/NPC request 0x{Opcode:x4}: {Body}", header, Convert.ToHexString(plain.AsSpan(0, Math.Min(plain.Length, 64))));
-                    if (header is >= 0x9000 and <= 0x91ff && replies.Count == 0 && !GameSession.SilentRequests.Contains(header) && unanswered.Add(header + 0x30000))
+                    if (header is >= 0x9000 and <= 0x91ff && replies.Count == 0 && !GameSession.IsSilentClientOpcode(header) && unanswered.Add(header + 0x30000))
                         Logger.LogInformation("Native game unhandled ride opcode 0x{Opcode:x4} ({Length} bytes): {Body}", header, plain.Length,
                             Convert.ToHexString(plain.AsSpan(0, Math.Min(plain.Length, 64))));
                     // Friends/party/trade/duel and object requests: layouts are usmap guesses, so the first of each is logged in full.
@@ -638,7 +638,7 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
                             plain.Length, meta.GetValueOrDefault("envelope_shape"), meta.GetValueOrDefault("outer_length_valid"),
                             meta.GetValueOrDefault("payload_bytes"));
                     }
-                    else if (replies.Count == 0 && header >= 0 && !GameSession.SilentRequests.Contains(header) && GameSession.PositionReport(plain) is null)
+                    else if (replies.Count == 0 && header >= 0 && !GameSession.IsSilentClientOpcode(header) && GameSession.PositionReport(plain) is null)
                     {
                         var first = unanswered.Add(header);
                         diagnostics?.Unanswered(header, first);

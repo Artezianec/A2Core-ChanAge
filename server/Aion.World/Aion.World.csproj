@@ -74,6 +74,7 @@
     <EmbeddedResource Include="../../tools/data/world-pools.json" LogicalName="world-pools.json" />
     <EmbeddedResource Include="../../tools/data/monolith-table.json" LogicalName="monolith-table.json" />
     <EmbeddedResource Include="../../tools/data/map-events.json" LogicalName="map-events.json" />
+    <EmbeddedResource Include="../../tools/data/official-starter-sequences-2.0.13.json" LogicalName="official-starter-sequences-2.0.13.json" />
     <EmbeddedResource Include="../../tools/data/daily-dungeons.json" LogicalName="daily-dungeons.json" />
     <EmbeddedResource Include="../../tools/data/daily-waves.json" LogicalName="daily-waves.json" />
     <EmbeddedResource Include="../../tools/data/client-waves.json" LogicalName="client-waves.json" />

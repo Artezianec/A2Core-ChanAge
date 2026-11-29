@@ -23,6 +23,14 @@ public sealed class PlatformGateEmptyRepliesTests
     }
 
     [Fact]
+    public void Deviceinfo_tag_put_returns_empty_object()
+    {
+        Assert.True(PlatformApiGateResponses.TryReply(
+            "PUT", "/local-api-gate/deviceinfo/v1.0/subject/devices/tag/0b4f6a3c-1d2e-4f50-8a9b-0c1d2e3f4a5b", QueryCollection.Empty, null, out var body));
+        Assert.Equal("{}", System.Text.Encoding.UTF8.GetString(body));
+    }
+
+    [Fact]
     public void Warehouse_items_returns_a_paged_empty_200_body_and_echoes_client_context()
     {
         var query = new QueryCollection(new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>

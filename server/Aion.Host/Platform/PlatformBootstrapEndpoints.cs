@@ -497,9 +497,12 @@ public static partial class PlatformBootstrapEndpoints
 
     public static NccrMode ParseNccrMode(string? value)
     {
-        if (value is not null && value.Equals(nameof(NccrMode.Json), StringComparison.OrdinalIgnoreCase)) return NccrMode.Json;
-        if (value is not null && value.Equals(nameof(NccrMode.Empty200), StringComparison.OrdinalIgnoreCase)) return NccrMode.Empty200;
-        return NccrMode.NotFound;
+        if (string.IsNullOrEmpty(value)) return NccrMode.Json;
+        if (value.Equals(nameof(NccrMode.NotFound), StringComparison.OrdinalIgnoreCase)
+            || value.Equals("notfound", StringComparison.OrdinalIgnoreCase)) return NccrMode.NotFound;
+        if (value.Equals(nameof(NccrMode.Json), StringComparison.OrdinalIgnoreCase)) return NccrMode.Json;
+        if (value.Equals(nameof(NccrMode.Empty200), StringComparison.OrdinalIgnoreCase)) return NccrMode.Empty200;
+        return NccrMode.Json;
     }
 
     /// <summary>Status, content type and body for a /cr/ stub reply (HEAD uses the same body length except the caller omits the write).</summary>
@@ -616,8 +619,8 @@ public static partial class PlatformBootstrapEndpoints
                 return;
             }
             // NC Crash Reporter (nccr-api.global.nc.com): the client fetches /cr/<ver>/<app>/properties
-            // and posts /cr/<ver>/run-info at boot and blocks on the connection. Default NotFound matches
-            // Addiboii rc1 (no /cr/ stub; 404). Json is the official-shaped 200 body; Empty200 is a bare 200.
+            // and posts /cr/<ver>/run-info at boot and blocks on the connection. Default Json is the official-shaped
+            // 200 body; Empty200 is a bare 200; set NotFound to match Addiboii rc1 (no /cr/ stub; 404).
             if (path.StartsWith("/cr/", StringComparison.Ordinal)
                 && (method == "GET" || method == "POST" || method == "HEAD"))
             {

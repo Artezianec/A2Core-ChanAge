@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Aion.Application.Gameplay;
+using Aion.Core;
 using Aion.Protocol.Native;
 
 namespace Aion.World;
@@ -45,8 +46,13 @@ public sealed partial class GameSession
     public bool CustomNpcFlag(string slug, string flag) => customNpcFlags.TryGetValue(slug, out var flags) && flags.ContainsKey(flag);
 
     /// <summary>The appear this player gets: a custom NPC shows its own template (custom name) when the client has the pak.</summary>
-    NpcAppearance SessionAppear(Target t) =>
-        t.Custom is { } custom && HasCustomNpcPak ? t.Appearance() with { NpcId = custom.TemplateId } : t.Appearance();
+    NpcAppearance SessionAppear(Target t)
+    {
+        var appear = t.Custom is { } custom && HasCustomNpcPak ? t.Appearance() with { NpcId = custom.TemplateId } : t.Appearance();
+        if (ClientProtocolRuntime.Current.UsesOfficial2013Wire && OfficialStarterHubNpcs.ShouldResolveAppearTemplate(appear.NpcId))
+            appear = appear with { NpcId = OfficialStarterHubNpcs.ResolveTemplate(appear.NpcId) };
+        return appear;
+    }
 
     /// <summary>Stops seeing an NPC (the map moved or removed it); the out-of-view removal, or null when it was not seen.</summary>
     public byte[]? ForgetNpc(int key)

@@ -231,7 +231,15 @@ public static class StaggerGaugeCombat
 
     public static List<byte[]> NpcAppearPackets(NpcAppearance appear, Target target)
     {
-        var replies = new List<byte[]> { GamePackets.NpcAppear(appear) };
+        var replies = new List<byte[]>();
+        var v13Wire = Official2013Packets.Active || WireContext.Current == WireVersion.V213;
+        if (v13Wire && appear.Abnormals is { Count: > 0 } abnormalList)
+        {
+            replies.Add(GamePackets.NpcAppear(appear with { Abnormals = [] }));
+            replies.Add(PlayerPackets.AbnormalAdd(appear.Key, abnormalList));
+        }
+        else
+            replies.Add(GamePackets.NpcAppear(appear));
         AppendGroggyWire(target, replies);
         return replies;
     }

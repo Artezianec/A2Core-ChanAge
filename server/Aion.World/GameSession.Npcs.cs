@@ -16,7 +16,8 @@ public sealed partial class GameSession
     long npcViewCheckAt;
     public IReadOnlyCollection<int> SeenNpcs => seenNpcs;
 
-    bool StreamsNpcs => targets is { Count: > StreamNpcsAbove };
+    // Shared maps accrue extra runtime target keys (summons, staff NPCs, …); only catalog spawns decide streaming.
+    bool StreamsNpcs => InWorld && data.Spawns(worldMap).Count > StreamNpcsAbove;
 
     bool QuestForcesNpcStream(Target t) =>
         questLog?.OpenKillNpcIds().Contains(t.NpcId) == true && !t.Dead
@@ -110,9 +111,40 @@ public sealed partial class GameSession
             var dy = t.Position.Y - at.Y;
             if (dx * dx + dy * dy > NpcViewRange * NpcViewRange) continue;
             seenNpcs.Add(t.Key);
-            replies.AddRange(StaggerGaugeCombat.NpcAppearPackets(SessionAppear(Grounded(t)), t));
+            replies.AddRange(StaggerGaugeCombat.NpcAppearPackets(QuestGatedAppear(Grounded(t)), t));
         }
         return replies;
+    }
+
+    /// <summary>Rebuild 0x3641 bodies on 2.0.13 so deferred bursts use current quest gating and SessionAppear (not select-time bytes).</summary>
+    internal List<byte[]> RefreshNpcAppearPackets(IEnumerable<byte[]> packets)
+    {
+        if (!Official2013Packets.Active && WireContext.Current != WireVersion.V213 || targets is null)
+            return packets is IReadOnlyList<byte[]> list ? list.ToList() : packets.ToList();
+        var rebuilt = new List<byte[]>();
+        foreach (var packet in packets)
+        {
+            if (packet.Length < 2 || (packet[0] | packet[1] << 8) != 0x3641)
+            {
+                rebuilt.Add(packet);
+                continue;
+            }
+            var reader = new PacketReader(packet) { Offset = 2 };
+            int key;
+            try { key = (int)reader.Varint(); }
+            catch (ProtocolException)
+            {
+                rebuilt.Add(packet);
+                continue;
+            }
+            if (!targets.TryGetValue(key, out var t))
+            {
+                rebuilt.Add(packet);
+                continue;
+            }
+            rebuilt.AddRange(StaggerGaugeCombat.NpcAppearPackets(QuestGatedAppear(Grounded(t)), t));
+        }
+        return rebuilt;
     }
 
     /// <summary>The once-a-second visibility check from the tick (NPCs move too).</summary>

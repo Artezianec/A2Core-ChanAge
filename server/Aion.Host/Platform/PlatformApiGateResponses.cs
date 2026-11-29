@@ -83,6 +83,11 @@ public static class PlatformApiGateResponses
             body = EmptyGameProfileImages();
             return true;
         }
+        if (method == "PUT" && path.StartsWith("/local-api-gate/deviceinfo/v1.0/subject/devices/tag/", StringComparison.Ordinal))
+        {
+            body = JsonSerializer.SerializeToUtf8Bytes(new { }, PlatformResponses.Plain);
+            return true;
+        }
         if (path.StartsWith("/local-api-gate/role/v1.0/apps/", StringComparison.Ordinal) && path.EndsWith("/roles", StringComparison.Ordinal) && method == "GET")
         {
             body = JsonSerializer.SerializeToUtf8Bytes(new { roles = Array.Empty<object>() }, PlatformResponses.Plain);

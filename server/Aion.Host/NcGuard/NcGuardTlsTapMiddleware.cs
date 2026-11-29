@@ -51,24 +51,24 @@ public static class NcGuardTlsTapMiddleware
             this.closed = closed;
             input = new TapReader(inner.Input, this);
             output = inner.Output;
-            if (sni is null)
-                _ = ServerIdlePokeAsync(inner.Output);
+            if (sni is null || string.Equals(sni, "sdk.gpa.ncsoft.com", StringComparison.OrdinalIgnoreCase))
+                _ = ServerIdlePokeAsync(inner.Output, sni);
         }
 
         public PipeReader Input => input;
         public PipeWriter Output => output;
 
-        async Task ServerIdlePokeAsync(PipeWriter writer)
+        async Task ServerIdlePokeAsync(PipeWriter writer, string? pokeSni)
         {
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(60), closed);
                 if (closed.IsCancellationRequested || Volatile.Read(ref logged) != 0) return;
-                // CANDIDATE: some builds open a no-SNI TLS socket and wait for any application bytes before HTTP.
+                // CANDIDATE: some builds open a no-SNI or sdk.gpa pooled TLS socket and wait for application bytes before HTTP.
                 var poke = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"u8.ToArray();
                 logger.LogWarning(
-                    "NCGuard no-SNI idle 60s with zero application bytes (ALPN={Alpn}); sending HTTP/1.1 200 poke",
-                    alpn);
+                    "NCGuard idle 60s with zero application bytes SNI={Sni} ALPN={Alpn}; sending HTTP/1.1 200 poke",
+                    pokeSni ?? "(none)", alpn);
                 await writer.WriteAsync(poke, closed);
                 await writer.FlushAsync(closed);
             }
