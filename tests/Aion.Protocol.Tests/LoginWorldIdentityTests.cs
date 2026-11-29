@@ -14,6 +14,17 @@ public sealed class LoginWorldIdentityTests
     }
 
     [Fact]
+    public void Legacy_login_varint_fast_path_keeps_field_one_game_ticket()
+    {
+        const string ticket = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        var body = PacketWriter.Opcode(0x3905).String("").String(ticket).String("2nd-auth").String("").String("").String("").ToArray();
+        var id = ClientIdentity.Parse(body, game: false, tryVarintNpLogin: true);
+        Assert.Equal(ticket, id.AuthnToken);
+        Assert.True(ClientIdentity.TryReadNpLoginFields(body, out _, out var authnIndex));
+        Assert.Equal(1, authnIndex);
+    }
+
+    [Fact]
     public void Varint_np_login_not_used_when_disabled()
     {
         var body = PacketWriter.Opcode(0x3905).Varint(0).Varint(11).Raw("np"u8.ToArray()).ToArray();

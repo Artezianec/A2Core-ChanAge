@@ -232,7 +232,7 @@ public static class StaggerGaugeCombat
     public static List<byte[]> NpcAppearPackets(NpcAppearance appear, Target target)
     {
         var replies = new List<byte[]>();
-        var v13Wire = Official2013Packets.Active || WireContext.Current == WireVersion.V213;
+        var v13Wire = ProtocolWireProfile.Uses2013GameWire;
         if (v13Wire && appear.Abnormals is { Count: > 0 } abnormalList)
         {
             replies.Add(GamePackets.NpcAppear(appear with { Abnormals = [] }));

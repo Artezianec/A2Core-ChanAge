@@ -227,9 +227,32 @@ public sealed record ClientIdentity(string AuthnToken, string AccountSession = "
         authnFieldIndex = -1;
         if (tryVarintNpLogin)
         {
-            if (fields.Length > 2 && fields[2].Length > 0)
+            var field1 = fields.Length > 1 ? fields[1] : "";
+            var field2 = fields.Length > 2 ? fields[2] : "";
+            var ticketAt1 = IsGameTicket(field1);
+            var ticketAt2 = IsGameTicket(field2);
+            // 2.0.9 / 2.0.12: the game ticket is field 1; 2.0.13 may place a device hash at field 1 and the ticket at field 2.
+            if (ticketAt1 && ticketAt2)
             {
-                token = fields[2];
+                token = field2;
+                authnFieldIndex = 2;
+                return true;
+            }
+            if (ticketAt1)
+            {
+                token = field1;
+                authnFieldIndex = 1;
+                return true;
+            }
+            if (ticketAt2)
+            {
+                token = field2;
+                authnFieldIndex = 2;
+                return true;
+            }
+            if (field2.Length > 0)
+            {
+                token = field2;
                 authnFieldIndex = 2;
                 return true;
             }

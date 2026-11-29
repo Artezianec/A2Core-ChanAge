@@ -119,7 +119,7 @@ public sealed partial class GameSession
     /// <summary>Rebuild 0x3641 bodies on 2.0.13 so deferred bursts use current quest gating and SessionAppear (not select-time bytes).</summary>
     internal List<byte[]> RefreshNpcAppearPackets(IEnumerable<byte[]> packets)
     {
-        if (!Official2013Packets.Active && WireContext.Current != WireVersion.V213 || targets is null)
+        if (!ProtocolWireProfile.Uses2013GameWire || targets is null)
             return packets is IReadOnlyList<byte[]> list ? list.ToList() : packets.ToList();
         var rebuilt = new List<byte[]>();
         foreach (var packet in packets)

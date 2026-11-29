@@ -1191,8 +1191,7 @@ public static class GamePackets
         return w.ToArray();
     }
 
-    internal static bool NpcAppearUsesV13Wire =>
-        Official2013Packets.Active || WireContext.Current == WireVersion.V213;
+    internal static bool NpcAppearUsesV13Wire => ProtocolWireProfile.Uses2013GameWire;
 
     /// <summary>Legacy 2.0.9 NpcAppear body after the entity key (mask through trailer).</summary>
     static byte[] WriteNpcAppearLegacyBodyAfterKey(NpcAppearance npc, uint? spawnTag)
