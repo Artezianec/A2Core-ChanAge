@@ -110,6 +110,8 @@ Optional: `--character-name YourChar` (repeatable) to mask a name in logs. Do **
 
 **What we mask:** emails, `C:\Users\...` paths, NIC device GUIDs, IPv4 addresses, long hex tokens, workspace paths in `session.json`, sensitive marker fields (`remote`, `token`, etc.).
 
+**Excluded from volunteer zips:** raw PCAP, event screenshots (by default), maintainer `research_timeline.jsonl` / `research_summary.json`, and `bot.log`.
+
 **What may remain:** public NCSoft hostnames in TLS SNI, opcode names, server→client decoded protocol fields, quest step labels you typed into scenarios. **Screenshots** (if included) can still show your character name on screen — excluded by default.
 
 Upload the resulting **`volunteer-upload-*.zip`** to the project **Discord #capture** channel (link in project docs). Do not send raw capture output folders.
@@ -134,4 +136,4 @@ Writes `scenario.calibrated.yaml`.
 
 ## Optional decode
 
-If you clone the full development tree, `tools/packet_schema.py` and local `.usmap` mappings can enrich decoded fields in `packets.jsonl`. Volunteers can upload sanitized JSONL without them.
+If optional `.usmap` mappings are available, `tools/packet_schema.py` can enrich decoded fields in `packets.jsonl`. Volunteers can upload sanitized JSONL without them.

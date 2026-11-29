@@ -48,7 +48,7 @@ def setup_logging(log_dir: Path) -> None:
 
 
 from config_util import count_packet_jsonl_lines, load_config, normalize_hotkey  # noqa: E402
-from research_log import ResearchLog  # noqa: E402
+from session_timeline import ResearchLog  # noqa: E402
 from win_hotkeys import WinHotkeyPump  # noqa: E402
 
 

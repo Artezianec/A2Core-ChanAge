@@ -32,9 +32,8 @@ class SanitizeTests(unittest.TestCase):
             session = Path(tmp) / "official-capture-20260101-120000"
             session.mkdir()
             (session / "packets.jsonl").write_text('{"t":"marker"}\n', encoding="utf-8")
-            (session / "session.json").write_text(
-                '{"workspace":"C:\\\\Users\\\\alice\\\\repo"}\n', encoding="utf-8"
-            )
+            (session / "session.json").write_text('{"kind":"test"}\n', encoding="utf-8")
+            (session / "research_timeline.jsonl").write_text('{"kind":"state"}\n', encoding="utf-8")
             (session / "capture.pcapng").write_bytes(b"pcap")
             zpath = Path(tmp) / "vol.zip"
             build_volunteer_package(session, zpath)
@@ -42,6 +41,7 @@ class SanitizeTests(unittest.TestCase):
                 names = zf.namelist()
             self.assertTrue(any(n.endswith("packets.jsonl") for n in names))
             self.assertFalse(any(n.endswith("capture.pcapng") for n in names))
+            self.assertFalse(any("research_timeline.jsonl" in n for n in names))
             self.assertTrue(any("SANITIZE_README.txt" in n for n in names))
 
 

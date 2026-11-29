@@ -99,6 +99,8 @@ python tools\official-capture\package_volunteer_upload.py --autoplay-session too
 
 **Маскируем:** email, пути `C:\Users\...`, GUID сетевой карты, IPv4, длинные hex-токены, поля `remote`/`token` и т.п.
 
+**Не попадает в zip:** сырой PCAP, скриншоты (по умолчанию), `research_timeline.jsonl`, `research_summary.json`, `bot.log`.
+
 **Может остаться:** публичные hostname NCSoft в SNI, имена опкодов, декодированные поля сервер→клиент. Скриншоты (если включены) могут показывать имя персонажа — по умолчанию **исключены**.
 
 Загрузите **`volunteer-upload-*.zip`** в канал **Discord #capture** проекта. Не отправляйте необработанные папки захвата.

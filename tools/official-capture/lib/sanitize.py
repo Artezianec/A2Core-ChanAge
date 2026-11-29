@@ -15,6 +15,13 @@ _RE_UUID = re.compile(
     r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I
 )
 _RE_HEX_TOKEN = re.compile(r"\b[A-Fa-f0-9]{32,}\b")
+_VOLUNTEER_SKIP_NAMES = frozenset(
+    {
+        "research_timeline.jsonl",
+        "research_summary.json",
+        "bot.log",
+    }
+)
 _MASK_IP = "0.0.0.0"
 _MASK_PATH = "<redacted-path>"
 _MASK_TOKEN = "<redacted>"
@@ -125,12 +132,17 @@ def build_volunteer_package(
         "Client→server game packets (port 13328) stay RC4-encrypted in PCAP; "
         "passive capture cannot recover session keys — hex may still identify your session timing."
     )
+    manifest["warnings"].append(
+        "Internal session timeline logs (research_timeline.jsonl) are excluded from volunteer uploads."
+    )
 
     for path in sorted(session_dir.rglob("*")):
         if not path.is_file():
             continue
         rel = path.relative_to(session_dir)
         name = rel.as_posix()
+        if path.name in _VOLUNTEER_SKIP_NAMES:
+            continue
         if name.endswith(".pcapng") and not include_pcap:
             continue
         if name.endswith(".png") and not include_screenshots:

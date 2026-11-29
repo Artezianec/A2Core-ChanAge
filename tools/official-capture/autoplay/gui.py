@@ -177,30 +177,31 @@ class AutoplayGui(tk.Tk):
         wiz.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
         cols = ("key", "file", "status")
         self.tree = ttk.Treeview(wiz, columns=cols, show="headings", height=8)
-        for c, w in zip(cols, (140, 180, 80)):
-            self.tree.heading(c, text=c)
+        col_labels = (t("gui.col.key"), t("gui.col.file"), t("gui.col.status"))
+        for c, label, w in zip(cols, col_labels, (140, 180, 80)):
+            self.tree.heading(c, text=label)
             self.tree.column(c, width=w)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb = ttk.Scrollbar(wiz, orient=tk.VERTICAL, command=self.tree.yview)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
         self.tree.configure(yscrollcommand=sb.set)
-        ttk.Button(wiz, text="Capture selected", command=self._capture_template).pack(pady=4)
+        ttk.Button(wiz, text=t("gui.capture_selected"), command=self._capture_template).pack(pady=4)
 
         cal = ttk.LabelFrame(self, text=t("gui.calibration"), padding=8)
         cal.pack(fill=tk.X, padx=8, pady=4)
         bl = ttk.Combobox(cal, values=[b.get("name", "") for b in self.cfg.get("blacklist_regions", [])], width=24)
         bl.pack(side=tk.LEFT, padx=2)
         self._bl_var = bl
-        ttk.Button(cal, text="Drag blacklist rect", command=lambda: self._pick_blacklist(bl.get())).pack(
+        ttk.Button(cal, text=t("gui.drag_blacklist"), command=lambda: self._pick_blacklist(bl.get())).pack(
             side=tk.LEFT, padx=2
         )
-        ttk.Button(cal, text="Drag quest click", command=self._pick_quest_click).pack(side=tk.LEFT, padx=2)
+        ttk.Button(cal, text=t("gui.drag_quest_click"), command=self._pick_quest_click).pack(side=tk.LEFT, padx=2)
 
         actions = ttk.Frame(self, padding=8)
         actions.pack(fill=tk.X)
-        ttk.Button(actions, text="Open session", command=self._open_session).pack(side=tk.LEFT, padx=2)
-        ttk.Button(actions, text="Open logs", command=self._open_logs).pack(side=tk.LEFT, padx=2)
-        ttk.Button(actions, text="Run decoder now", command=self._run_decoder).pack(side=tk.LEFT, padx=2)
+        ttk.Button(actions, text=t("gui.open_session"), command=self._open_session).pack(side=tk.LEFT, padx=2)
+        ttk.Button(actions, text=t("gui.open_logs"), command=self._open_logs).pack(side=tk.LEFT, padx=2)
+        ttk.Button(actions, text=t("gui.run_decoder"), command=self._run_decoder).pack(side=tk.LEFT, padx=2)
 
         combat = ttk.LabelFrame(self, text=t("gui.combat"), padding=8)
         combat.pack(fill=tk.X, padx=8, pady=4)
@@ -209,13 +210,13 @@ class AutoplayGui(tk.Tk):
         self._hp = tk.StringVar(value=str(c.get("hp_threshold", 0.45)))
         self._skills = tk.Text(combat, height=4, width=60)
         self._skills.insert("1.0", self._skills_text(c))
-        ttk.Label(combat, text="Potion key").grid(row=0, column=0, sticky=tk.W)
+        ttk.Label(combat, text=t("gui.potion_key")).grid(row=0, column=0, sticky=tk.W)
         ttk.Entry(combat, textvariable=self._potion, width=6).grid(row=0, column=1)
-        ttk.Label(combat, text="HP threshold").grid(row=0, column=2, sticky=tk.W, padx=(8, 0))
+        ttk.Label(combat, text=t("gui.hp_threshold")).grid(row=0, column=2, sticky=tk.W, padx=(8, 0))
         ttk.Entry(combat, textvariable=self._hp, width=8).grid(row=0, column=3)
-        ttk.Label(combat, text="Skills (key,cooldown per line)").grid(row=1, column=0, columnspan=4, sticky=tk.W)
+        ttk.Label(combat, text=t("gui.skills_label")).grid(row=1, column=0, columnspan=4, sticky=tk.W)
         self._skills.grid(row=2, column=0, columnspan=4, sticky=tk.W)
-        ttk.Button(combat, text="Save combat", command=self._save_combat).grid(row=3, column=0, pady=4)
+        ttk.Button(combat, text=t("gui.save_combat"), command=self._save_combat).grid(row=3, column=0, pady=4)
 
         self._reload_templates()
 
@@ -274,7 +275,7 @@ class AutoplayGui(tk.Tk):
         if migrated.get(COORDS_SPACE_KEY) == COORDS_WINDOW_RELATIVE:
             save_config(self.config_path, migrated)
             self.cfg = migrated
-        messagebox.showinfo("Window", f"Bound to {entry.process_exe}")
+        messagebox.showinfo(t("gui.game_window"), t("gui.msg.window_bound", process=entry.process_exe))
 
     def _update_local_window_rect_label(self) -> None:
         entry = self._window_entry_from_label(self._window_var.get())
@@ -315,7 +316,7 @@ class AutoplayGui(tk.Tk):
     def _capture_template(self) -> None:
         key = self._selected_template_key()
         if not key:
-            messagebox.showinfo("Templates", "Select a template row first.")
+            messagebox.showinfo(t("gui.templates"), t("gui.msg.select_template"))
             return
         spec = self.cfg["templates"][key]
         fname = spec["file"]
@@ -334,7 +335,7 @@ class AutoplayGui(tk.Tk):
                 update_quest_click(self.cfg, pt[0], pt[1])
             save_config(self.config_path, self.cfg)
             self._reload_templates()
-            messagebox.showinfo("Saved", str(out))
+            messagebox.showinfo(t("gui.msg.saved"), str(out))
 
         RegionPicker(self, f"Capture: {key}", done, cfg=self.cfg)
 
@@ -346,7 +347,7 @@ class AutoplayGui(tk.Tk):
             nrect, _, _ = self._picker_done_rect(x, y, w, h)
             update_blacklist_rect(self.cfg, name, nrect)
             save_config(self.config_path, self.cfg)
-            messagebox.showinfo("Blacklist", f"{name} -> {nrect}")
+            messagebox.showinfo(t("gui.msg.blacklist"), f"{name} -> {nrect}")
 
         RegionPicker(self, f"Blacklist: {name}", done, cfg=self.cfg)
 
@@ -360,7 +361,7 @@ class AutoplayGui(tk.Tk):
             pt = point_pixels_to_normalized(lx, ly, cw, ch)
             update_quest_click(self.cfg, pt[0], pt[1])
             save_config(self.config_path, self.cfg)
-            messagebox.showinfo("Quest click", f"tracker_click = {pt}")
+            messagebox.showinfo(t("gui.msg.quest_click"), f"tracker_click = {pt}")
 
         RegionPicker(self, "Quest tracker click", done, cfg=self.cfg)
 
@@ -387,7 +388,7 @@ class AutoplayGui(tk.Tk):
 
     def _start_bot(self) -> None:
         if self._thread and self._thread.is_alive():
-            messagebox.showwarning("Running", "Bot already running.")
+            messagebox.showwarning(t("gui.start"), t("gui.msg.running"))
             return
         self._bot_error = None
         self.cfg = load_config(self.config_path, migrate_window_relative=False)
@@ -397,7 +398,7 @@ class AutoplayGui(tk.Tk):
         try:
             self.bot = BotController(self.cfg, self.base, mode=mode)
         except RuntimeError as exc:
-            messagebox.showerror("Start failed", str(exc))
+            messagebox.showerror(t("gui.msg.start_failed"), str(exc))
             return
         if self.bot._dumpcap_error:
             messagebox.showerror("dumpcap", self.bot._dumpcap_error)
@@ -425,7 +426,7 @@ class AutoplayGui(tk.Tk):
     def _open_session(self) -> None:
         path = self._session_path()
         if not path:
-            messagebox.showinfo("Session", "No session folder yet.")
+            messagebox.showinfo(t("gui.open_session"), t("gui.msg.no_session"))
             return
         os.startfile(path)  # type: ignore[attr-defined]
 
@@ -436,10 +437,10 @@ class AutoplayGui(tk.Tk):
 
     def _run_decoder(self) -> None:
         if not self.bot:
-            messagebox.showinfo("Decoder", "Start the bot first (capture modes).")
+            messagebox.showinfo(t("gui.run_decoder"), t("gui.msg.decoder_need_bot"))
             return
         n = self.bot.run_decoder_on_closed_rings()
-        messagebox.showinfo("Decoder", f"Processed {n} ring file(s).")
+        messagebox.showinfo(t("gui.run_decoder"), t("gui.msg.decoder_done", n=n))
 
     def _save_combat(self) -> None:
         skills = []
@@ -454,7 +455,7 @@ class AutoplayGui(tk.Tk):
         self.cfg["combat"]["hp_threshold"] = float(self._hp.get())
         self.cfg["combat"]["skills"] = skills
         save_config(self.config_path, self.cfg)
-        messagebox.showinfo("Saved", "Combat section updated.")
+        messagebox.showinfo(t("gui.msg.saved"), t("gui.msg.combat_saved"))
 
     def _refresh_status(self) -> None:
         log_path = self.base / self.cfg["paths"]["logs"] / "bot.log"

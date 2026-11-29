@@ -9,6 +9,15 @@ from typing import Any, Callable
 
 from game_window import ClientRect
 
+try:
+    from lib.i18n import t
+except ImportError:
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from lib.i18n import t
+
 log = logging.getLogger(__name__)
 
 OVERLAY_W = 260
@@ -77,7 +86,7 @@ class StatusOverlay:
             root.configure(bg="#0d1117")
             lbl = tk.Label(
                 root,
-                text="BOT: starting…",
+                text=t("overlay.starting"),
                 font=("Consolas", 9),
                 fg="#e6edf3",
                 bg="#0d1117",
@@ -109,21 +118,21 @@ class StatusOverlay:
                 paused = snap.get("paused", False)
                 win = snap.get("window_status", "")
                 if paused:
-                    head = "BOT: PAUSED"
+                    head = t("overlay.paused")
                 elif "waiting" in win.lower() or "click the game" in win.lower():
-                    head = "BOT: WAITING (click game)"
+                    head = t("overlay.waiting")
                 elif win == "ready":
-                    head = "BOT: RUNNING"
+                    head = t("overlay.running")
                 else:
-                    head = f"BOT: {win.upper() or 'RUNNING'}"
+                    head = t("overlay.running")
                 state = snap.get("state", "—")
                 last = snap.get("last_action", "—")
                 rings = snap.get("ring_files", 0)
                 packets = snap.get("packet_lines", 0)
                 text = (
                     f"{head}\n"
-                    f"state: {state} | {last}\n"
-                    f"rings: {rings} pkts: {packets}\n"
+                    f"{t('overlay.line_state', state=state, action=last)}\n"
+                    f"{t('overlay.line_counts', rings=rings, packets=packets)}\n"
                     f"{self._hotkey_hint}"
                 )
                 lbl.configure(text=text)
