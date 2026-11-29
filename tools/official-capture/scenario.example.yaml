@@ -1,0 +1,104 @@
+# Edit coordinates after running: python tools/official-capture/scenario_runner.py --calibrate
+# Abort any time with F12 (global hotkey; may need Admin on Windows).
+title: Official reference scenario
+steps:
+  - id: open_wardrobe
+    name: Open closet / wardrobe and list
+    action: key
+    keys: ["i"]
+    delay_min: 0.8
+    delay_max: 1.6
+    x: 0
+    y: 0
+
+  - id: wardrobe_tab
+    name: Switch wardrobe tab
+    action: click
+    x: 1200
+    y: 300
+    delay_min: 0.5
+    delay_max: 1.0
+
+  - id: close_wardrobe
+    name: Close wardrobe
+    action: key
+    keys: ["esc"]
+    delay_min: 0.4
+    delay_max: 0.9
+
+  - id: weapon_skin_box
+    name: Use a weapon skin box
+    action: click
+    x: 0
+    y: 0
+    delay_min: 0.6
+    delay_max: 1.4
+
+  - id: dye_item
+    name: Dye an item
+    action: click
+    x: 0
+    y: 0
+    delay_min: 0.8
+    delay_max: 1.5
+
+  - id: attendance_open
+    name: Open attendance
+    action: key
+    keys: ["f5"]
+    delay_min: 0.5
+    delay_max: 1.0
+
+  - id: attendance_claim
+    name: Claim attendance reward
+    action: click
+    x: 0
+    y: 0
+
+  - id: achievements_collect
+    name: Achievements collect-all
+    action: click
+    x: 0
+    y: 0
+    delay_min: 1.0
+    delay_max: 2.0
+
+  - id: world_map
+    name: Open world map
+    action: key
+    keys: ["m"]
+    delay_min: 0.6
+    delay_max: 1.2
+
+  - id: map_teleport_hint
+    name: Teleport via map hint
+    action: click
+    x: 0
+    y: 0
+    delay_min: 1.0
+    delay_max: 2.0
+
+  - id: map_confirm
+    name: Confirm teleport
+    action: click
+    x: 0
+    y: 0
+
+  - id: chat_open
+    name: Open chat
+    action: key
+    keys: ["enter"]
+    delay_min: 0.3
+    delay_max: 0.7
+
+  - id: chat_send
+    name: Send chat message
+    action: type
+    text: "ref capture"
+    delay_min: 0.2
+    delay_max: 0.5
+
+  - id: chat_send_key
+    name: Send chat
+    action: key
+    keys: ["enter"]

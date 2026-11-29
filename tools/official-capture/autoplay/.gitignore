@@ -1,0 +1,10 @@
+sessions/
+logs/
+config.*.yaml
+!config.yaml
+dry-*.txt
+run-*.txt
+templates/_auto/
+templates/*.png
+templates/*.jpg
+!templates/.gitkeep
