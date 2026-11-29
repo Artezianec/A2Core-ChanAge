@@ -1,0 +1,12 @@
+# Windows autoplay bot (Python 3.12). Install Interception driver separately.
+mss>=9.0.1
+opencv-python-headless>=4.8.0
+numpy>=1.26.0
+pyyaml>=6.0
+keyboard>=0.13.5
+interception-python>=1.0.0
+# Win32 window enumeration uses stdlib ctypes on Windows (no pywin32 required)
+
+# Optional OCR (vision.ocr.enabled in config.yaml)
+# easyocr>=1.7.0
+# pytesseract>=0.3.10

@@ -1,0 +1,395 @@
+language: en
+game_window:
+  process: aion2.exe
+  title_contains: AION2
+window:
+  title: AION2
+  client_offset:
+  - 0
+  - 0
+interception:
+  keyboard_device: 0
+  mouse_device: 12
+  switch_layout_hotkey:
+  - ctrl
+  - shift
+hotkeys:
+  pause: f9
+  stop: f10
+overlay:
+  enabled: true
+dumpcap:
+  executable: dumpcap
+  ports:
+  - 13328
+  - 13700
+  ring_duration_sec: 600
+  # interface: null  # omit for default NIC; set via WIRESHARK_INTERFACE env if needed
+decoder:
+  command:
+  - python
+  - ../packet_log_from_pcap.py
+volunteer:
+  mask_character_names: true
+  discord_upload: "Upload the .zip from package_volunteer_upload.py to the project Discord #capture channel"
+paths:
+  templates: templates
+  sessions: sessions
+  logs: logs
+bot:
+  dry_run: false
+  screenshot_on_event: true
+  stuck_timeout_sec: 45
+  stuck_max_retries: 3
+  return_scroll_key: home
+  bring_game_to_front: true
+  pause_on_human_mouse: false
+  allow_input_when_bound: true
+combat:
+  tab_target_key: tab
+  attack_key: r
+  mana_skill_key: t
+  mana_threshold: 0.05
+  loot_key: z
+  potion_key: '0'
+  hp_threshold: 0.45
+  auto_heal: true
+  heal_every_sec: 3.5
+  auto_loot: true
+  loot_press_count: 2
+  loot_gap_sec: 0.12
+  acquire_with_attack: true
+  skills: []
+  rotation_pause_sec: 0.08
+  # Micro-pulse (down/hold/up) — from aion2 combat-bot style target re-acquire.
+  attack_spam: 8
+  attack_pulse_hold_sec: 0.05
+  attack_pulse_gap_sec: 0.02
+  attack_interval_sec: 0.03
+  target_red_min: 0.04
+  target_red_dead: 0.015
+  hp_calibration:
+    fill_bgr:
+    - 32
+    - 51
+    - 162
+    tolerance: 80.0
+  mana_calibration:
+    fill_bgr:
+    - 238
+    - 213
+    - 25
+    tolerance: 90.0
+quests:
+  autorun_hotkey: alt+1
+  tracker_click:
+  - 0.928646
+  - 0.281481
+  dialog_key: f
+  dialog_repeat_sec: 0.12
+  dialog_hold_sec: 4.0
+  dialog_miss_clear: 5
+  dialog_fallback_stable_sec: 0
+  cutscene_skip_key: esc
+  cutscene_watch_sec: 0
+  cutscene_stable_sec: 2.0
+  cutscene_hud_absent_checks: 4
+  cutscene_esc_interval_sec: 3.0
+  cutscene_max_esc: 3
+  death_hp_low_sec: 20.0
+  death_hp_fraction_max: 0.05
+  loading_hud_absent_sec: 1.5
+  interact_after_sec: 0
+  interact_every_sec: 1.2
+  autorun_repeat_sec: 45
+  autorun_cooldown_sec: 6
+  autorun_skip_combat: true
+  autorun_travel_max_sec: 420
+  # 0 = never end travel on a timer; only Interact / real target HP / travel_max.
+  autorun_allow_combat_after_sec: 0
+  autorun_refresh_sec: 55
+  combat_lock_sec: 16
+  combat_clear_ticks: 5
+  # Tab only to acquire — never while current target still has HP.
+  tab_every_sec: 6.0
+  attack_every_sec: 0
+  focus_stick_sec: 4.0
+  arrive_f_probe_sec: 12
+  arrive_f_every_sec: 1.0
+  # Prefer Alt+1 quest autorun. Glow path-follow caused A/D dodge spam + corner traps.
+  path_follow_enabled: false
+  path_auto_dive: false
+  path_follow_tick_sec: 0.35
+  path_steer_deadzone: 0.18
+  path_mouse_look_px: 40
+  path_hold_forward: w
+  path_game_autorun_key: ''
+  path_dive_key: space
+  path_swim_key: ''
+  path_dive_look_down_px: 180
+  path_dive_edge_ticks: 99
+  path_dive_steer_max: 0.30
+  path_dive_every_sec: 8.0
+  path_reautorun_sec: 14
+  path_lost_sec: 5
+  path_max_follow_sec: 12
+  path_suppress_after_timeout_sec: 30
+  path_extend_travel: true
+  path_dungeon_no_autorun: true
+  path_use_rmb_look: false
+  path_double_tap_turn: false
+path_follow:
+  ground_band:
+  - 0.12
+  - 0.42
+  - 0.76
+  - 0.40
+  minimap_band:
+  - 0.82
+  - 0.02
+  - 0.16
+  - 0.22
+  water_band:
+  - 0.15
+  - 0.45
+  - 0.70
+  - 0.40
+  ground_min_pixels: 60
+  minimap_min_pixels: 25
+  water_frac_min: 0.06
+  hsv_lo:
+  - 12
+  - 60
+  - 130
+  hsv_hi:
+  - 45
+  - 255
+  - 255
+  hsv_lo2:
+  - 8
+  - 30
+  - 190
+  hsv_hi2:
+  - 50
+  - 255
+  - 255
+  hsv_cyan_lo:
+  - 80
+  - 40
+  - 120
+  hsv_cyan_hi:
+  - 115
+  - 255
+  - 255
+  hsv_orange_lo:
+  - 5
+  - 90
+  - 130
+  hsv_orange_hi:
+  - 25
+  - 255
+  - 255
+  water_hsv_lo:
+  - 70
+  - 20
+  - 40
+  water_hsv_hi:
+  - 130
+  - 255
+  - 255
+skills_ui:
+  open_key: k
+  learn_confirm_key: enter
+  close_key: esc
+  action_cooldown_sec: 1.2
+coords_space: window_relative
+regions:
+  quest_tracker:
+  - 0.865104
+  - 0.255556
+  - 0.127604
+  - 0.052778
+  dialog_buttons:
+  - 0.35
+  - 0.82
+  - 0.30
+  - 0.12
+  mana_bar:
+  - 0.366667
+  - 0.910185
+  - 0.11875
+  - 0.016667
+  world_markers:
+  - 0.10
+  - 0.12
+  - 0.80
+  - 0.58
+  confirm_buttons:
+  - 0.20
+  - 0.30
+  - 0.60
+  - 0.55
+  tip_window:
+  - 0.22
+  - 0.18
+  - 0.56
+  - 0.64
+  controls_tip:
+  - 0.72
+  - 0.52
+  - 0.28
+  - 0.42
+  game_menu:
+  - 0.55
+  - 0.05
+  - 0.45
+  - 0.55
+  level_up_notice:
+  - 0.05
+  - 0.05
+  - 0.45
+  - 0.45
+  skill_tip:
+  - 0.45
+  - 0.05
+  - 0.55
+  - 0.55
+  combat_target:
+  - 0.403125
+  - 0.018519
+  - 0.195312
+  - 0.066667
+  hp_bar:
+  - 0.366667
+  - 0.889815
+  - 0.11875
+  - 0.019444
+  death_window:
+  - -0.03125
+  - 0.225926
+  - 0.260417
+  - 0.277778
+  cutscene_skip:
+  - 0.4375
+  - -0.107407
+  - 0.0625
+  - 0.055556
+  loading_indicator:
+  - -0.395833
+  - -0.144444
+  - 1.791667
+  - 1.333333
+  target_hp:
+  - 0.411458
+  - 0.044444
+  - 0.171875
+  - 0.018519
+blacklist_regions:
+- name: cash_shop
+  rect:
+  - 0.856771
+  - 0.003704
+  - 0.028646
+  - 0.041667
+- name: paid_resurrection
+  rect:
+  - 0.072917
+  - 0.318519
+  - 0.104167
+  - 0.074074
+- name: chat_input
+  rect:
+  - 0.061458
+  - 0.944444
+  - 0.085938
+  - 0.027778
+- name: settings_gear
+  rect:
+  - 0.963021
+  - 0.802778
+  - 0.032813
+  - 0.04537
+templates:
+  loading:
+    file: loading.png
+    threshold: 0.72
+    region: loading_indicator
+  confirm_f:
+    file: confirm_f.png
+    threshold: 0.72
+    region: confirm_buttons
+  confirm_modal:
+    file: confirm_modal.png
+    threshold: 0.72
+    region: confirm_buttons
+  dialog_accept:
+    file: dialog_accept.png
+    threshold: 0.72
+    region: dialog_buttons
+  dialog_f_prompt:
+    file: dialog_f_prompt.png
+    threshold: 0.72
+    region: dialog_buttons
+  dialog_advance:
+    file: dialog_advance.png
+    threshold: 0.72
+    region: dialog_buttons
+  dialog_complete:
+    file: dialog_complete.png
+    threshold: 0.75
+    region: dialog_buttons
+  cutscene_skip:
+    file: cutscene_skip.png
+    threshold: 0.7
+    region: cutscene_skip
+  combat_target:
+    file: combat_target.png
+    threshold: 0.68
+    region: combat_target
+  death_free_res:
+    file: death_free.png
+    threshold: 0.75
+    region: death_window
+  level_up:
+    file: level_up.png
+    threshold: 0.65
+    region: level_up_notice
+  level_up_auto:
+    file: level_up_auto.png
+    threshold: 0.65
+    region: level_up_notice
+  skill_tip:
+    file: skill_tip.png
+    threshold: 0.60
+    region: skill_tip
+  esc_close:
+    file: esc_close.png
+    threshold: 0.62
+    region: tip_window
+  game_menu:
+    file: game_menu.png
+    threshold: 0.88
+    region: game_menu
+  quest_tracker_row:
+    file: quest_row.png
+    threshold: 0.7
+    region: quest_tracker
+  quest_mob_marker:
+    file: quest_mob_marker.png
+    threshold: 0.78
+    region: world_markers
+  interact_prompt:
+    file: interact_prompt.png
+    threshold: 0.65
+    region: world_markers
+  talk_prompt:
+    file: talk_prompt.png
+    threshold: 0.72
+    region: world_markers
+vision:
+  ocr:
+    enabled: false
+    engine: easyocr
+capture_client_size:
+- 1920
+- 1080
