@@ -174,4 +174,14 @@ public sealed partial class GameSession
 
     /// <summary>The messages of a list this player should get (see ShouldSee).</summary>
     public List<byte[]> Visible(IEnumerable<byte[]> packets) => packets.Where(ShouldSee).ToList();
+
+    /// <summary>Zero-allocation pass-through when the map does not stream NPCs; filters otherwise.</summary>
+    public IReadOnlyList<byte[]> VisibleOrSelf(IReadOnlyList<byte[]> packets)
+    {
+        if (!StreamsNpcs || targets is null) return packets;
+        var filtered = new List<byte[]>(packets.Count);
+        for (var i = 0; i < packets.Count; i++)
+            if (ShouldSee(packets[i])) filtered.Add(packets[i]);
+        return filtered;
+    }
 }

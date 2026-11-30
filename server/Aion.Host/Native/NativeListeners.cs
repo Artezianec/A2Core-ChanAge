@@ -61,6 +61,10 @@ public sealed record NativeOptions
     /// <summary>Research: write each game connection's client message trace here (ClientTrace); unset: off.</summary>
     public string? TraceDirectory { get; init; }
     public int MaxConnections { get; init; } = 16;
+    /// <summary>Per-player outbound queue limit in packets (a game connection past it sheds movement, then closes); 0 or less: the default.</summary>
+    public int MaxOutboxPackets { get; init; } = WorldPlayer.DefaultMaxOutboxPackets;
+    /// <summary>Per-player outbound queue limit in bytes; 0 or less: the default.</summary>
+    public long MaxOutboxBytes { get; init; } = WorldPlayer.DefaultMaxOutboxBytes;
     /// <summary>
     /// A connection without client data for this long is closed. Dead peers are found by TCP keepalive (ServeAsync) well
     /// before it; the limit only drops a live client that stays silent, as one may on the character screen (live
@@ -231,39 +235,70 @@ public abstract class NativeListener(int port, ushort greetingTag, NativeOptions
     /// Frames the bodies (the 0xffff envelope is framed too) and writes them in one go: with NoDelay a write per
     /// frame was a TCP segment and a system call per message (a crowd's movement relays are thousands a second).
     /// </summary>
-    protected static async Task SendAsync(NetworkStream stream, IEnumerable<byte[]> bodies, CancellationToken ct)
+    protected static Task SendAsync(NetworkStream stream, IEnumerable<byte[]> bodies, CancellationToken ct) =>
+        SendFramesAsync(stream, bodies, WireContext.IsModern ? ProtocolTranslation.ToClient : null, ct);
+
+    /// <summary>
+    /// Translates each body once (when <paramref name="translate"/> is set), then frames the translated bodies with their own
+    /// lengths and writes them in one go. A translation may change a body's length, so the buffer is sized from the translated bodies.
+    /// </summary>
+    internal static async Task SendFramesAsync(Stream stream, IEnumerable<byte[]> bodies, Func<byte[], byte[]>? translate, CancellationToken ct)
     {
         var list = bodies as IReadOnlyList<byte[]> ?? bodies.ToList();
         if (list.Count == 0) return;
-        if (WireContext.IsModern) list = list.Select(ProtocolTranslation.ToClient).ToList();
-        foreach (var body in list)
-            if (body.Length >= 2) FlowLog.Packet("S2C", (ushort)(body[0] | body[1] << 8), body.Length);
         if (list.Count == 1)
         {
-            await stream.WriteAsync(NativeFraming.Frame(list[0]), ct);
+            var single = Translate(list[0], translate);
+            var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(FramedLength(single));
+            try
+            {
+                var at = WriteFrame(buffer, 0, single);
+                await stream.WriteAsync(buffer.AsMemory(0, at), ct);
+            }
+            finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
             return;
         }
-        var size = 0;
-        foreach (var body in list)
-        {
-            if (body.Length == 0) throw new ArgumentException("Body must be non-empty", nameof(bodies));
-            size += NativeVarint.Encode((uint)(body.Length + 4)).Length + body.Length;
-        }
-        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(size);
+        var translated = System.Buffers.ArrayPool<byte[]>.Shared.Rent(list.Count);
         try
         {
-            var at = 0;
-            foreach (var body in list)
+            var size = 0;
+            for (var i = 0; i < list.Count; i++)
             {
-                var head = NativeVarint.Encode((uint)(body.Length + 4));
-                head.CopyTo(buffer, at);
-                at += head.Length;
-                body.CopyTo(buffer, at);
-                at += body.Length;
+                translated[i] = Translate(list[i], translate);
+                size += FramedLength(translated[i]);
             }
-            await stream.WriteAsync(buffer.AsMemory(0, size), ct);
+            var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(size);
+            try
+            {
+                var at = 0;
+                for (var i = 0; i < list.Count; i++) at = WriteFrame(buffer, at, translated[i]);
+                await stream.WriteAsync(buffer.AsMemory(0, at), ct);
+            }
+            finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
         }
-        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
+        finally
+        {
+            Array.Clear(translated, 0, list.Count);
+            System.Buffers.ArrayPool<byte[]>.Shared.Return(translated);
+        }
+    }
+
+    static byte[] Translate(byte[] body, Func<byte[], byte[]>? translate)
+    {
+        if (body.Length == 0) throw new ArgumentException("Body must be non-empty", "bodies");
+        var output = translate is null ? body : translate(body);
+        if (output.Length == 0) throw new ArgumentException("Translated body must be non-empty", "bodies");
+        return output;
+    }
+
+    static int FramedLength(byte[] body) => NativeVarint.EncodedLength((uint)(body.Length + 4)) + body.Length;
+
+    static int WriteFrame(byte[] buffer, int at, byte[] body)
+    {
+        if (body.Length >= 2) FlowLog.Packet("S2C", (ushort)(body[0] | body[1] << 8), body.Length);
+        at += NativeVarint.Write(buffer.AsSpan(at), (uint)(body.Length + 4));
+        body.CopyTo(buffer, at);
+        return at + body.Length;
     }
 }
 
@@ -453,6 +488,7 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
             AutoResurrectMsOverride = Options.Development ? GameSession.ReviveDelayMs : null,
             MapEventAskNpcProximityFallback = Options.MapEventAskNpcProximityFallback,
             Rates = services.GetService<ServerRates>() ?? ServerRates.Official,
+            MaxOutboxPackets = Options.MaxOutboxPackets, MaxOutboxBytes = Options.MaxOutboxBytes,
             ClientGmPanel = Options.ClientGmPanel,
             SyncWorldPresence = SyncWorldPresence,
         }, new Random());
@@ -488,8 +524,10 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
         var authenticated = Options.Development;
         var chunk = new byte[8192];
         var backlog = new ClientFrameBacklog(cipher, detectClearOpcodes: clearOpcodeFraming);
+        using var tickTimer = new PeriodicTimer(TickInterval);
         Task<int>? pending = null;
         Task? wake = null;
+        Task<bool>? tick = null;
         var lastData = DateTimeOffset.UtcNow;
         var unanswered = new HashSet<int>();
         var diagnostics = services.GetService<HostDiagnostics>();
@@ -658,17 +696,20 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
                 }
                 pending ??= stream.ReadAsync(chunk, ct).AsTask();
                 wake ??= session.OutboxWaitAsync(ct);
-                var woken = await Task.WhenAny(pending, wake, Task.Delay(TickInterval, ct));
+                tick ??= tickTimer.WaitForNextTickAsync(ct).AsTask();
+                var woken = await Task.WhenAny(pending, wake, tick);
+                if (woken == tick)
+                {
+                    if (!await tick) return;
+                    tick = null;
+                    if (DateTimeOffset.UtcNow - lastData > Options.IdleTimeout) return;
+                    continue;   // the loop's clock above keeps the connection alive
+                }
                 if (woken == wake)
                 {
                     // Another session queued messages for this player: tick now (the tick drains the outbox) instead of in up to 50 ms.
                     wake = null;
                     continue;
-                }
-                if (woken != pending)
-                {
-                    if (DateTimeOffset.UtcNow - lastData > Options.IdleTimeout) return;
-                    continue;   // the loop's clock above keeps the connection alive
                 }
                 var read = await pending;
                 pending = null;

@@ -121,9 +121,12 @@ public sealed class WorldPlayer(GameSession session, int key)
     public required Func<byte[]> Appear { get; init; }
     /// <summary>Keys of the other players this player currently sees.</summary>
     public HashSet<int> Seeing { get; } = [];
+    /// <summary>Reverse AOI index: other players who currently see this player (updated under the map/world lock).</summary>
+    internal HashSet<WorldPlayer> SeenBy { get; } = [];
+    internal (int X, int Y)? GridCell { get; set; }
     Vector3d? visibilityAnchor;
     long visibilityAtMs;
-    /// <summary>Visibility pairs are O(n²); refresh after meaningful movement or once per second.</summary>
+    /// <summary>Refresh visibility after meaningful movement or once per second.</summary>
     public bool NeedsVisibilityRefresh(Vector3d at, long nowMs)
     {
         if (visibilityAnchor is not { } anchor || nowMs - visibilityAtMs >= 1000
@@ -135,14 +138,105 @@ public sealed class WorldPlayer(GameSession session, int key)
         }
         return false;
     }
+
+    /// <summary>Defaults of <see cref="MaxOutboxPackets"/> and <see cref="MaxOutboxBytes"/>; a limit of 0 or less falls back to them.</summary>
+    public const int DefaultMaxOutboxPackets = 2048;
+    public const long DefaultMaxOutboxBytes = 4L * 1024 * 1024;
+
+    int queuedPackets;
+    long queuedBytes;
+    int outboxOverflowed;
+    int droppedOutboxPackets;
+    int maxOutboxPackets = DefaultMaxOutboxPackets;
+    long maxOutboxBytes = DefaultMaxOutboxBytes;
+
+    /// <summary>Queue limit in packets; 0 or less keeps <see cref="DefaultMaxOutboxPackets"/>.</summary>
+    public int MaxOutboxPackets { get => maxOutboxPackets; set => maxOutboxPackets = value > 0 ? value : DefaultMaxOutboxPackets; }
+    /// <summary>Queue limit in bytes; 0 or less keeps <see cref="DefaultMaxOutboxBytes"/>.</summary>
+    public long MaxOutboxBytes { get => maxOutboxBytes; set => maxOutboxBytes = value > 0 ? value : DefaultMaxOutboxBytes; }
+    /// <summary>
+    /// Packets queued now. Counters are reserved atomically before <c>Outbox.Enqueue</c>, so they are an exact upper bound for cap enforcement.
+    /// </summary>
+    public int QueuedPackets => Volatile.Read(ref queuedPackets);
+    /// <summary>Bytes queued now. Reserved atomically before <c>Outbox.Enqueue</c>, so they are an exact upper bound for the byte cap.</summary>
+    public long QueuedBytes => Volatile.Read(ref queuedBytes);
+    public bool OutboxOverflowed => Volatile.Read(ref outboxOverflowed) != 0;
+    /// <summary>Movement relays shed under queue pressure instead of queued (see <see cref="TryEnqueueOutbox"/>).</summary>
+    public int DroppedOutboxPackets => Volatile.Read(ref droppedOutboxPackets);
     public ConcurrentQueue<byte[]> Outbox { get; } = new();
 
+    enum OutboxResult { Queued, Shed, Overflowed }
+
+    /// <summary>
+    /// Position relays (0x371b/0x371c/0x371d, player and NPC moves): a later snapshot or delta carries the position again,
+    /// so one of them can be dropped under pressure. Stop, appear and disappear packets are never shed.
+    /// </summary>
+    static bool IsShedMovement(byte[] packet) => packet.Length >= 2 && (packet[0] | packet[1] << 8) is 0x371b or 0x371c or 0x371d;
+
+    /// <summary>
+    /// Past 75% of a limit, movement relays are shed; past the hard limit too. A non-droppable packet past the hard limit
+    /// marks the connection for overflow (once, with the context logged); the queue is never closed for shed movement.
+    /// </summary>
+    OutboxResult TryEnqueueOutbox(byte[] packet)
+    {
+        if (Volatile.Read(ref outboxOverflowed) != 0) return OutboxResult.Overflowed;
+        var limitPackets = maxOutboxPackets;
+        var limitBytes = maxOutboxBytes;
+        var nextPackets = Interlocked.Increment(ref queuedPackets);
+        var nextBytes = Interlocked.Add(ref queuedBytes, packet.Length);
+        var overHard = nextPackets > limitPackets || nextBytes > limitBytes;
+        var overSoft = nextPackets > limitPackets * 3 / 4 || nextBytes > limitBytes * 3 / 4;
+        if ((overHard || overSoft) && IsShedMovement(packet))
+        {
+            Interlocked.Decrement(ref queuedPackets);
+            Interlocked.Add(ref queuedBytes, -packet.Length);
+            Interlocked.Increment(ref droppedOutboxPackets);
+            return OutboxResult.Shed;
+        }
+        if (overHard)
+        {
+            Interlocked.Decrement(ref queuedPackets);
+            Interlocked.Add(ref queuedBytes, -packet.Length);
+            if (Interlocked.Exchange(ref outboxOverflowed, 1) == 0)
+            {
+                Session.MarkOutboxOverflow(OverflowContext(packet, limitPackets, limitBytes));
+                Session.WakeOutbox();
+            }
+            return OutboxResult.Overflowed;
+        }
+        Outbox.Enqueue(packet);
+        return OutboxResult.Queued;
+    }
+
+    string OverflowContext(byte[] packet, int limitPackets, long limitBytes) =>
+        $"player={Key} name={Name} queued_packets={QueuedPackets}/{limitPackets} queued_bytes={QueuedBytes}/{limitBytes} " +
+        $"dropped_movement={DroppedOutboxPackets} opcode=0x{(packet.Length >= 2 ? packet[0] | packet[1] << 8 : 0):X4}";
+
+    public bool TryDequeueOutbox(out byte[]? packet)
+    {
+        if (!Outbox.TryDequeue(out packet)) return false;
+        Interlocked.Decrement(ref queuedPackets);
+        Interlocked.Add(ref queuedBytes, -packet.Length);
+        return true;
+    }
+
+    public void ClearOutbox()
+    {
+        while (TryDequeueOutbox(out _)) { }
+        Volatile.Write(ref outboxOverflowed, 0);
+    }
+
     /// <summary>Queues messages for this player and wakes its connection, so they go out now rather than at its next 50 ms tick.</summary>
-    public void Send(byte[] packet) { Outbox.Enqueue(packet); Session.WakeOutbox(); }
+    public void Send(byte[] packet) { if (TryEnqueueOutbox(packet) == OutboxResult.Queued) Session.WakeOutbox(); }
     public void Send(IEnumerable<byte[]> packets)
     {
         var any = false;
-        foreach (var p in packets) { Outbox.Enqueue(p); any = true; }
+        foreach (var p in packets)
+        {
+            var result = TryEnqueueOutbox(p);
+            if (result == OutboxResult.Queued) any = true;
+            else if (result == OutboxResult.Overflowed) break;
+        }
         if (any) Session.WakeOutbox();
     }
 }
@@ -169,17 +263,52 @@ public sealed partial class MapInstance(int mapId, Dictionary<int, Target> targe
     internal int DanglingForPlayerKey;
     internal long VacatedAtMs;
 
-    static double Distance(Vector3d a, Vector3d b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+    /// <summary>Spatial grid cell size (cm): matches <see cref="SharedWorld.VisibleRange"/> so a 3x3 neighborhood covers every visible player.</summary>
+    public const double SpatialCellSize = SharedWorld.VisibleRange;
+    const double VisibleRangeSq = SharedWorld.VisibleRange * SharedWorld.VisibleRange;
+    readonly Dictionary<(int X, int Y), List<WorldPlayer>> spatialGrid = [];
+    readonly List<int> staleKeysScratch = [];
+    readonly List<WorldPlayer> staleViewersScratch = [];
+
+    static (int X, int Y) CellOf(Vector3d pos) =>
+        ((int)Math.Floor(pos.X / SpatialCellSize), (int)Math.Floor(pos.Y / SpatialCellSize));
+
+    void UpdateSpatialCell(WorldPlayer player)
+    {
+        var next = CellOf(player.Position);
+        if (player.GridCell == next) return;
+        RemoveFromSpatialCell(player);
+        if (!spatialGrid.TryGetValue(next, out var bucket)) spatialGrid[next] = bucket = [];
+        bucket.Add(player);
+        player.GridCell = next;
+    }
+
+    void RemoveFromSpatialCell(WorldPlayer player)
+    {
+        if (player.GridCell is not { } old) return;
+        if (spatialGrid.TryGetValue(old, out var bucket))
+        {
+            bucket.Remove(player);
+            if (bucket.Count == 0) spatialGrid.Remove(old);
+        }
+        player.GridCell = null;
+    }
 
     /// <summary>Whether <paramref name="viewer"/> should see <paramref name="other"/> now.</summary>
-    static bool Visible(WorldPlayer viewer, WorldPlayer other) =>
-        viewer != other && !other.Hidden && Distance(viewer.Position, other.Position) <= SharedWorld.VisibleRange;
+    static bool Visible(WorldPlayer viewer, WorldPlayer other)
+    {
+        if (viewer == other || other.Hidden) return false;
+        var dx = viewer.Position.X - other.Position.X;
+        var dy = viewer.Position.Y - other.Position.Y;
+        return dx * dx + dy * dy <= VisibleRangeSq;
+    }
 
     public void Join(WorldPlayer player)
     {
         player.Map?.Leave(player);
         player.Map = this;
         Players[player.Key] = player;
+        UpdateSpatialCell(player);
         UpdateVisibility(player);
     }
 
@@ -187,11 +316,16 @@ public sealed partial class MapInstance(int mapId, Dictionary<int, Target> targe
     public void Leave(WorldPlayer player, byte reason = 1)
     {
         if (!Players.Remove(player.Key)) return;
-        foreach (var other in Players.Values)
+        RemoveFromSpatialCell(player);
+        foreach (var viewer in player.SeenBy)
         {
-            if (other.Seeing.Remove(player.Key)) other.Send(PlayerPackets.CharDisappear(player.Key, reason));
-            player.Seeing.Remove(other.Key);
+            if (viewer.Seeing.Remove(player.Key)) viewer.Send(PlayerPackets.CharDisappear(player.Key, reason));
         }
+        foreach (var seenKey in player.Seeing)
+        {
+            if (Players.TryGetValue(seenKey, out var seen)) seen.SeenBy.Remove(player);
+        }
+        player.SeenBy.Clear();
         player.Seeing.Clear();
         player.Map = null;
     }
@@ -199,14 +333,60 @@ public sealed partial class MapInstance(int mapId, Dictionary<int, Target> targe
     /// <summary>
     /// Appear/disappear in both directions after the player moved, hid or changed looks
     /// (<paramref name="refresh"/>: resend its appearance to those who already see it).
+    /// Queries only the 3x3 spatial grid neighborhood plus currently-linked players (to emit disappear on teleports).
     /// </summary>
+    /// <remarks>
+    /// Callers must hold <see cref="SharedWorld.Lock"/> (<see cref="WorldLock"/>) exclusively, or hold it shared together with
+    /// this map's <see cref="Lock"/> exclusively, as <see cref="WorldTurn.EnterMapAsync"/> does. The spatial grid, the scratch
+    /// lists and the <c>Seeing</c>/<c>SeenBy</c> sets are not safe for two calls on the same map at once.
+    /// </remarks>
     public void UpdateVisibility(WorldPlayer player, bool refresh = false)
     {
-        foreach (var other in Players.Values)
+        UpdateSpatialCell(player);
+        var cell = player.GridCell!.Value;
+
+        // 1. Check currently-seen players who may now be out of range (e.g. after teleport/fast move).
+        if (player.Seeing.Count > 0)
         {
-            if (other == player) continue;
-            Pair(player, other, false);
-            Pair(other, player, refresh);
+            staleKeysScratch.Clear();
+            foreach (var seenKey in player.Seeing)
+                if (!Players.TryGetValue(seenKey, out var seen) || !Visible(player, seen))
+                    staleKeysScratch.Add(seenKey);
+            foreach (var staleKey in staleKeysScratch)
+            {
+                player.Seeing.Remove(staleKey);
+                if (Players.TryGetValue(staleKey, out var seen)) seen.SeenBy.Remove(player);
+                player.Send(PlayerPackets.CharDisappear(staleKey));
+            }
+        }
+
+        // 2. Check players who currently see us and may now be out of range (or we became hidden).
+        if (player.SeenBy.Count > 0)
+        {
+            staleViewersScratch.Clear();
+            foreach (var viewer in player.SeenBy)
+                if (!Visible(viewer, player)) staleViewersScratch.Add(viewer);
+            foreach (var viewer in staleViewersScratch)
+            {
+                player.SeenBy.Remove(viewer);
+                if (viewer.Seeing.Remove(player.Key)) viewer.Send(PlayerPackets.CharDisappear(player.Key));
+            }
+        }
+
+        // 3. Check 3x3 spatial neighborhood for newly visible players (and refresh existing viewers if requested).
+        for (var dx = -1; dx <= 1; dx++)
+        {
+            for (var dy = -1; dy <= 1; dy++)
+            {
+                if (!spatialGrid.TryGetValue((cell.X + dx, cell.Y + dy), out var bucket)) continue;
+                for (var i = 0; i < bucket.Count; i++)
+                {
+                    var other = bucket[i];
+                    if (other == player) continue;
+                    Pair(player, other, false);
+                    Pair(other, player, refresh);
+                }
+            }
         }
     }
 
@@ -217,33 +397,35 @@ public sealed partial class MapInstance(int mapId, Dictionary<int, Target> targe
         if (should && (!sees || refresh))
         {
             viewer.Seeing.Add(other.Key);
+            other.SeenBy.Add(viewer);
             viewer.Send(other.Appear());
             viewer.Send(other.Session.AppearExtras());   // e.g. the ride it sits on
         }
         else if (!should && sees)
         {
             viewer.Seeing.Remove(other.Key);
+            other.SeenBy.Remove(viewer);
             viewer.Send(PlayerPackets.CharDisappear(other.Key));
         }
     }
 
-    /// <summary>Messages about <paramref name="from"/> for every player who sees it.</summary>
+    /// <summary>Messages about <paramref name="from"/> for every player who sees it (O(viewers) via SeenBy).</summary>
     public void Broadcast(WorldPlayer from, IEnumerable<byte[]> packets)
     {
+        if (from.SeenBy.Count == 0) return;
         var list = packets as IReadOnlyCollection<byte[]> ?? packets.ToList();
         if (list.Count == 0) return;
-        foreach (var other in Players.Values)
-            if (other != from && other.Seeing.Contains(from.Key)) other.Send(list);
+        foreach (var other in from.SeenBy) other.Send(list);
     }
 
     /// <summary>Map-wide messages (NPCs) for every player except <paramref name="except"/>.</summary>
     public void BroadcastAll(IEnumerable<byte[]> packets, WorldPlayer? except = null)
     {
-        var list = packets as IReadOnlyCollection<byte[]> ?? packets.ToList();
+        var list = packets as IReadOnlyList<byte[]> ?? packets.ToList();
         if (list.Count == 0) return;
         // Each player gets the NPC messages about NPCs it sees (big maps stream NPCs by distance).
         foreach (var other in Players.Values)
-            if (other != except) other.Send(other.Session.Visible(list));
+            if (other != except) other.Send(other.Session.VisibleOrSelf(list));
     }
 
     /// <summary>Players the NPCs consider: in the map and not hidden.</summary>
