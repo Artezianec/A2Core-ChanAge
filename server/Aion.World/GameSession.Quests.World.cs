@@ -425,11 +425,15 @@ public sealed partial class GameSession
     List<byte[]> KibeliskSpawns(int mapId, long now)
     {
         var replies = new List<byte[]> { GamePackets.EngravedTeleportArtifacts(engraved) };
-        shownKibelisks.Clear();
         if (WireContext.Current == WireVersion.V213) return replies;
         replies.AddRange(KibeliskEnvObjectSpawns(mapId, now));
         return replies;
     }
+
+    /// <summary>A load (teleport, layer move, world entry) starts a new map: nothing is shown until its Kibelisks are sent again.</summary>
+    void ResetKibeliskStreaming() => shownKibelisks.Clear();
+
+    internal IReadOnlyCollection<int> ShownKibeliskIndexesForTests => shownKibelisks;
 
     /// <summary>
     /// 2.0.13 only: Kibelisks are streamed by distance like the other env objects (0x3634 within the view range,
@@ -452,6 +456,7 @@ public sealed partial class GameSession
         return replies;
     }
 
+    /// <summary>Every Kibelisk of a map, sent at once; each one sent is recorded in <see cref="shownKibelisks"/> so SyncKibelisks does not spawn it twice.</summary>
     List<byte[]> KibeliskEnvObjectSpawns(int mapId, long now)
     {
         var replies = new List<byte[]>();
@@ -460,6 +465,7 @@ public sealed partial class GameSession
         {
             var k = placed[i];
             replies.Add(GamePackets.EnvObjSpawn(Kibelisks.FirstKey + i, k.EnvObj, new Vector3d(k.Position[0], k.Position[1], k.Position[2]), k.Yaw, now, k.UniqueKey, k.Relationship));
+            shownKibelisks.Add(i);
         }
         return replies;
     }
@@ -468,6 +474,7 @@ public sealed partial class GameSession
     List<byte[]> EnvObjectSpawnsAfterLoadV13(Vector3d at, long now)
     {
         if (!ProtocolWireProfile.Uses2013GameWire) return [];
+        ResetKibeliskStreaming();
         var replies = KibeliskEnvObjectSpawns(worldMap, now);
         replies.AddRange(ObjectVisibility(at, now));
         return replies;

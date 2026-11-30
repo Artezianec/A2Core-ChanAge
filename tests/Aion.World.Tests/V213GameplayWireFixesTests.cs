@@ -206,14 +206,36 @@ public sealed class V213GameplayWireFixesTests : IDisposable
     }
 
     [Fact]
-    public async Task Kibelisks_stream_by_distance_after_load_complete_on_2_0_13()
+    public async Task Teleport_clears_the_shown_kibelisks_and_the_reload_sends_each_once_on_2_0_13()
     {
         var store = new FakeCharacterStore(Guid.NewGuid());
         var session = await GameSessionTestHelpers.EnterWorldAsync(store, Now, level: 45);
         await session.HandleAsync(new PacketWriter().U16(0x6AF4).ToArray(), Now + 300);
-        Assert.False(session.V213BlockPrematureEnvSpawnsForTests, "0x6AF4 releases the env spawn hold");
+        Assert.NotEmpty(session.ShownKibeliskIndexesForTests);
 
-        var streamed = await session.TickAsync(Now + 1_000);
-        Assert.Contains(streamed, p => GameSessionTestHelpers.Op(p) == 0x3634 && EnvObjKeyOf(p) >= Kibelisks.FirstKey);
+        // A teleport arms the load gate again and forgets the previous map's shown set.
+        session.Teleport(1010, new Vector3d(-127874, -111187, 25393), Now + 1_000);
+        Assert.Empty(session.ShownKibeliskIndexesForTests);
+        Assert.True(session.V213BlockPrematureEnvSpawnsForTests);
+
+        var reload = await session.HandleAsync(new PacketWriter().U16(0x6AF4).ToArray(), Now + 2_000);
+        var burst = reload.Where(p => GameSessionTestHelpers.Op(p) == 0x3634 && EnvObjKeyOf(p) >= Kibelisks.FirstKey).Select(EnvObjKeyOf).ToList();
+        Assert.Equal(burst.Distinct().Count(), burst.Count);
+
+        // The distance sync must not spawn a Kibelisk the burst already showed (no duplicate 0x3634).
+        var streamed = await session.TickAsync(Now + 3_000);
+        var dupes = streamed.Where(p => GameSessionTestHelpers.Op(p) == 0x3634 && burst.Contains(EnvObjKeyOf(p))).ToList();
+        Assert.Empty(dupes);
+    }
+
+    [Fact]
+    public async Task Kibelisks_stream_by_distance_after_load_complete_on_2_0_13()
+    {
+        var store = new FakeCharacterStore(Guid.NewGuid());
+        var session = await GameSessionTestHelpers.EnterWorldAsync(store, Now, level: 45);
+        var loaded = await session.HandleAsync(new PacketWriter().U16(0x6AF4).ToArray(), Now + 300);
+        Assert.False(session.V213BlockPrematureEnvSpawnsForTests, "0x6AF4 releases the env spawn hold");
+        Assert.Contains(loaded, p => GameSessionTestHelpers.Op(p) == 0x3634 && EnvObjKeyOf(p) >= Kibelisks.FirstKey);
+        Assert.NotEmpty(session.ShownKibeliskIndexesForTests);
     }
 }

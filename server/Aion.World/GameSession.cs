@@ -1976,7 +1976,11 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         // first entry after a selection starts full.
         var fresh = resources is null;
         // 2.0.13: the first entry is also a load; env objects and Kibelisks wait for 0x6AF4 LoadComplete_RQ (see V213BlockPrematureEnvSpawns).
-        if (fresh && ProtocolWireProfile.Uses2013GameWire) v213AwaitingLoadComplete = true;
+        if (fresh && ProtocolWireProfile.Uses2013GameWire)
+        {
+            v213AwaitingLoadComplete = true;
+            ResetKibeliskStreaming();
+        }
         resources = fresh ? new Resources(playerKey) : resources!;
         RefreshStats();
         if (fresh) (resources.Hp, resources.Mp, resources.Ap) = (resources.HpMax, resources.MpMax, resources.ApMax);
@@ -3048,7 +3052,11 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         // #14301 back 3); ours sent 1 every time. Live 2026-10-19: after a seamless layer move (reason 12) the client never
         // resumed play (no UpdateVisibleLen 0x3651, no movement) while a plain teleport worked: a repeated ticket is a suspect.
         loadTicket++;
-        if (ProtocolWireProfile.Uses2013GameWire) v213AwaitingLoadComplete = true;
+        if (ProtocolWireProfile.Uses2013GameWire)
+        {
+            v213AwaitingLoadComplete = true;
+            ResetKibeliskStreaming();
+        }
         return [.. ending, GamePackets.PrepareEnterMap(loadTicket, mapId, at, now, reason: reason, effect: effect, cutscene: cutscene)];
     }
 
