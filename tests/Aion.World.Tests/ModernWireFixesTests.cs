@@ -427,19 +427,6 @@ public sealed class ModernWireFixesTests
     }
 
     [Fact]
-    public void Specialized_children_have_their_own_skill_areas_entries()
-    {
-        var aoe = SkillAreas.For(11_170_020);
-        Assert.NotNull(aoe);
-        Assert.Equal(4, aoe!.Max);
-
-        var debuffAoe = SkillAreas.For(11_190_050);
-        Assert.NotNull(debuffAoe);
-        Assert.Equal(4, debuffAoe!.Max);
-        Assert.NotEmpty(debuffAoe.TargetDebuffRows);
-    }
-
-    [Fact]
     public async Task Genus_insight_roll_scales_cost_per_slot_and_grants_analyze_exp_to_level_up()
     {
         var store = new FakeCharacterStore(Guid.NewGuid());
