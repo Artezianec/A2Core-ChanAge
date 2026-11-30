@@ -3293,7 +3293,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     /// map, so they run with the shared map lock instead of serializing the whole world.
     /// </summary>
     public static bool IsMapRequest(byte[] plain) =>
-        plain.Length >= 2 && (Opcode(plain) is 0x3601 or 0x3602 or 0x3651 or 0xFFA0 or 0xFFA1 or ModernPackets.ClientKeyBindingInfoRt
+        plain.Length >= 2 && (Opcode(plain) is 0x3601 or 0x3602 or 0x3651 or 0xFFA0 or 0xFFA1 or 0xFFB3
             || plain.Length == 2 && Opcode(plain) is 0x383a or 0x383c
             || PositionReport(plain) is not null);
 

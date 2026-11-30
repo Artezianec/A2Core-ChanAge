@@ -1,3 +1,4 @@
+using System;
 using Aion.Protocol.Native;
 using Xunit;
 

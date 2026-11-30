@@ -75,7 +75,7 @@ public sealed class WorldRuntimeOptimizationTests
     [Fact]
     public void IsMapRequest_includes_session_local_silent_telemetry_opcodes()
     {
-        foreach (var opcode in new ushort[] { 0x3601, 0x3602, 0x3651, 0xFFA0, 0xFFA1, ModernPackets.ClientKeyBindingInfoRt })
+        foreach (var opcode in new ushort[] { 0x3601, 0x3602, 0x3651, 0xFFA0, 0xFFA1, 0xFFB3 })
         {
             var packet = PacketWriter.Opcode(opcode).I32(0).ToArray();
             Assert.True(GameSession.IsMapRequest(packet), $"0x{opcode:X4} should run under shared map lock");
