@@ -12,15 +12,29 @@ public sealed class LobbyExtendedSlotsTests
         PacketWriter.Opcode(GameSession.CharSlotSwapRq).Varint(1).I64(wire).U8(slot).ToArray();
 
     [Fact]
-    public async Task Game_login_appends_extended_slot_notify()
+    public async Task Game_login_syncs_extended_slots_without_unlock_notify()
     {
         var store = new FakeCharacterStore { ExtendedCharacterSlots = 2 };
         var session = new GameSession(GameData.Embedded, new GameSessionOptions { WorldId = store.WorldId }, new Random(3)) { Store = store };
         var replies = await session.HandleAsync(GameSessionTestHelpers.Login(), Now);
-        Assert.Equal(2, replies.Count);
+        Assert.Single(replies);
         Assert.Equal(0xffff, GameSessionTestHelpers.Op(replies[0]));
-        Assert.Equal(0x3A16, GameSessionTestHelpers.Op(replies[1]));
-        Assert.Equal(2, replies[1][2]);
+        Assert.DoesNotContain(replies, p => p.Length >= 2 && GameSessionTestHelpers.Op(p) == 0x3A16);
+    }
+
+    [Fact]
+    public async Task Extended_slot_unlock_notify_sent_only_when_count_increases()
+    {
+        var store = new FakeCharacterStore { ExtendedCharacterSlots = 1 };
+        var session = new GameSession(GameData.Embedded, new GameSessionOptions { WorldId = store.WorldId }, new Random(5)) { Store = store };
+        await session.HandleAsync(GameSessionTestHelpers.Login(), Now);
+        store.ExtendedCharacterSlots = 3;
+        await session.EnsureExtendedCharacterSlotsForTestsAsync(default);
+        var notify = session.ExtendedSlotUnlockNotifyForTests();
+        Assert.NotNull(notify);
+        Assert.Equal(0x3A16, GameSessionTestHelpers.Op(notify));
+        Assert.Equal(3, notify[2]);
+        Assert.Null(session.ExtendedSlotUnlockNotifyForTests());
     }
 
     [Fact]

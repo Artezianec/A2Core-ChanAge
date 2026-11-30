@@ -50,17 +50,4 @@ public static class Official2013Packets
     /// <summary>0x8c01 shop open notice after 0xe241 for merchants (limited-goods list empty on first open).</summary>
     public static byte[] NpcShopOpened(int npcKey, long nowMs) =>
         PacketWriter.Opcode(0x8c01).U16(0).Varint(npcKey).Varint(0).I64(nowMs).ToArray();
-
-    /// <summary>
-    /// 2.0.13 NpcAppear_NT: key varint | desc kind 0x04 | blkLen u16 | template/state blob.
-    /// Re-wrap the pinned 2.0.9 tail so the client does not read the legacy u16 mask as blkLen.
-    /// </summary>
-    public static byte[] NpcAppear(NpcAppearance npc, uint? spawnTag, byte[] legacyBodyAfterKey)
-    {
-        const int legacyDescHeader = 3; // u16 mask + reserved u8 before templateId
-        if (legacyBodyAfterKey.Length < legacyDescHeader)
-            throw new ArgumentException("Legacy NpcAppear body too short", nameof(legacyBodyAfterKey));
-        var inner = legacyBodyAfterKey.AsSpan(legacyDescHeader);
-        return PacketWriter.Opcode(0x3641).Varint(npc.Key).U8(4).U16((ushort)inner.Length).Raw(inner).ToArray();
-    }
 }

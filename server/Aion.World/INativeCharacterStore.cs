@@ -315,6 +315,10 @@ public interface INativeCharacterStore : IAsyncDisposable
     Task<bool> ImprintItemAsync(Guid character, Guid item, long revision, IReadOnlyList<(Guid Item, long Revision, int Count)> costs,
         IReadOnlyList<MagicStoneSlot> slots, CancellationToken ct) => Task.FromResult(false);
     Task<IReadOnlyList<QuestRecord>> QuestsAsync(Guid character, CancellationToken ct);
+    /// <summary>Persisted env-object use receipts for the character (game.character_quest_environment_uses).</summary>
+    Task<IReadOnlyList<QuestEnvironmentUseRecord>> QuestEnvironmentUsesAsync(Guid character, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<QuestEnvironmentUseRecord>>([]);
+    Task<bool> SaveQuestEnvironmentUseAsync(Guid character, QuestEnvironmentUseRecord use, CancellationToken ct) => Task.FromResult(false);
     Task<QuestRecord> SaveQuestAsync(Guid character, QuestRecord quest, CancellationToken ct);
     Task<bool> RemoveQuestAsync(Guid character, string code, CancellationToken ct);
     /// <summary>Pays a Complete quest once (experience and items); the new experience, or null when nothing was paid.</summary>

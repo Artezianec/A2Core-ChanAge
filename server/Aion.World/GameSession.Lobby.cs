@@ -33,6 +33,8 @@ public sealed partial class GameSession
     public static readonly TimeSpan DeleteDelay = Patch20261028.CharacterDeleteDelay;
 
     int extendedCharacterSlots = -1;
+    /// <summary>Last extended count the client was told via 0x3A16/0x910A (not Login_RS / Lobby_RS sync).</summary>
+    int extendedSlotsUnlockNotified = -1;
     /// <summary>Purchased extensions persisted on auth.accounts (also sent as _extended_character_slot_count).</summary>
     int ExtendedCharacterSlotCount => extendedCharacterSlots < 0 ? 0 : extendedCharacterSlots;
     int LobbySlotCapacity => DefaultLobbySlots + ExtendedCharacterSlotCount;
@@ -43,6 +45,17 @@ public sealed partial class GameSession
         extendedCharacterSlots = await Store.ExtendedCharacterSlotsAsync(ct);
         if (extendedCharacterSlots is < 0 or > MaxExtendedLobbySlots)
             extendedCharacterSlots = Math.Clamp(extendedCharacterSlots, 0, MaxExtendedLobbySlots);
+    }
+
+    /// <summary>Marks the current count as already known to the client (login/lobby sync fields only).</summary>
+    void SyncExtendedSlotsToClient() => extendedSlotsUnlockNotified = ExtendedCharacterSlotCount;
+
+    /// <summary>0x3A16 / 0x910A only when purchased extensions increased this session.</summary>
+    byte[]? ExtendedSlotUnlockNotify()
+    {
+        if (ExtendedCharacterSlotCount <= extendedSlotsUnlockNotified) return null;
+        extendedSlotsUnlockNotified = ExtendedCharacterSlotCount;
+        return ExtendedSlotPacket();
     }
 
     /// <summary>The stored character a lobby key names (the key as sent, or shifted down 16 bits).</summary>
@@ -223,17 +236,25 @@ public sealed partial class GameSession
         return list;
     }
 
-    /// <summary>0x3626 Lobby_RS plus 0x3A16 ExtendedCharacterSlot_NT after the stored extended count is loaded.</summary>
-    List<byte[]> LobbyCharacterReplies(IReadOnlyList<LobbyCharacter> characters) =>
-    [
-        GamePackets.LobbyCharacters(characters, ExtendedCharacterSlotCount),
-        ExtendedSlotPacket(),
-    ];
+    /// <summary>0x3626 Lobby_RS with _extended_character_slot_count (no 0x3A16 on refresh).</summary>
+    static List<byte[]> LobbyCharacterReplies(IReadOnlyList<LobbyCharacter> characters, int extendedSlotCount) =>
+        [GamePackets.LobbyCharacters(characters, extendedSlotCount)];
 
     /// <summary>
-    /// 0x3625 Lobby_RQ: opcode only from the world, or opcode plus slot u8 when backing out of character creation
-    /// (usmap body is empty; the client appends the slot index on cancel — any u8, including extended slots).
+    /// 0x3625 Lobby_RQ: empty body from the world, optional slot u8 when backing out of creation, or extra
+    /// trailing fields on 2.0.13 (ignored).
     /// </summary>
-    static bool IsLobbyRequest(byte[] plain) =>
-        plain.Length == 2 || plain.Length == 3;
+    static bool IsLobbyRequest(byte[] plain) => plain.Length is >= 2 and <= 64;
+
+    /// <summary>EAppearReasonType.Logout (official capture #24718) before lobby return on 2.0.13.</summary>
+    public const byte LobbyReturnDisappearReason = 10;
+
+    internal Task EnsureExtendedCharacterSlotsForTestsAsync(CancellationToken ct) => EnsureExtendedCharacterSlotsAsync(ct);
+    internal byte[]? ExtendedSlotUnlockNotifyForTests() => ExtendedSlotUnlockNotify();
+
+    /// <summary>Self 0x3647 reason Logout when leaving the world for character selection on 2.0.13.</summary>
+    byte[]? LobbyReturnDisappear(int playerKey) =>
+        WireContext.Current == WireVersion.V213
+            ? PlayerPackets.CharDisappear(playerKey, LobbyReturnDisappearReason, 0)
+            : null;
 }

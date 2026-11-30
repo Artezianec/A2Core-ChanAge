@@ -649,6 +649,7 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
                     }
                     else if (replies.Count == 0 && header >= 0 && !GameSession.IsSilentClientOpcode(header) && GameSession.PositionReport(plain) is null)
                     {
+                        session.PacketTrace.RecordUnansweredClient((ushort)header, handledAt);
                         var first = unanswered.Add(header);
                         diagnostics?.Unanswered(header, first);
                         if (first) Logger.LogInformation("Native game unanswered opcode 0x{Opcode:x4} ({Length} bytes): {Body}", header, plain.Length,
@@ -684,7 +685,9 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
             // was written at a logout or at the deploy restart, which took the host's whole 30 s shutdown timeout).
             try { if (trace?.Write() is { } written) Logger.LogInformation("Client trace written: {Path}", written); }
             catch (Exception error) { Logger.LogWarning("Client trace not written: {Error}", error.Message); }
+            var disconnectMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             Logger.LogInformation("Native game disconnect last packets: {Trace}", session.PacketTrace.FormatRecent());
+            Logger.LogInformation("Native game disconnect unanswered in last 30s: {Opcodes}", session.PacketTrace.FormatUnansweredBefore(disconnectMs));
             try
             {
                 if (present is not null) presence.Leave(present, session);

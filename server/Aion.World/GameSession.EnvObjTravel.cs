@@ -16,10 +16,19 @@ public sealed partial class GameSession
     }
 
     /// <summary>Quest UseEnvObj credit must be persisted before any self-action teleport (portal, MoveMap, rift).</summary>
-    async Task<List<byte[]>> CreditUseEnvObjQuestAsync(int envId, CancellationToken ct)
+    async Task<List<byte[]>> CreditUseEnvObjQuestAsync(int envId, int index, WorldObject o, CancellationToken ct)
     {
         if (questLog is null) return [];
-        return await Stored(() => QuestChangesAsync(questLog.UsedObject(envId, level), ct));
+        var before = questLog.All.Where(q => q.Status == QuestLog.Incomplete)
+            .Select(q => (q.Code, q.Step, (int[])q.Goals.Clone())).ToList();
+        return await Stored(async () =>
+        {
+            var changed = questLog.UsedObject(envId, level);
+            var packets = await QuestChangesAsync(changed, ct);
+            if (changed.Count > 0)
+                await RecordEnvUsesAfterCreditAsync(index, o, before, changed, ct);
+            return packets;
+        });
     }
 
     /// <summary>EnvObj usages that move the player after the interaction completes.</summary>

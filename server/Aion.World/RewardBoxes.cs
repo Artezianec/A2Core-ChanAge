@@ -167,6 +167,44 @@ public sealed class RewardBoxes
     /// <summary>The most boxes of a group opened at once (BoxReward MultiUseMax), or 0 for an unknown group.</summary>
     public int MaxOpen(string group) => file.Boxes.TryGetValue(group, out var box) ? box.Max : 0;
 
+    static string RandomShopSkinClassPackage(string? className) => className switch
+    {
+        "Gladiator" => "Box_Package_RandomShop_Skin_A_s_01_b_Gladiator",
+        "Templar" => "Box_Package_RandomShop_Skin_A_s_01_b_Templar",
+        "Assassin" => "Box_Package_RandomShop_Skin_A_s_01_b_Assassin",
+        "Ranger" => "Box_Package_RandomShop_Skin_A_s_01_b_Ranger",
+        "Sorcerer" => "Box_Package_RandomShop_Skin_A_s_01_b_Sorcerer",
+        "Elementalist" => "Box_Package_RandomShop_Skin_A_s_01_b_Elementalist",
+        "Cleric" => "Box_Package_RandomShop_Skin_A_s_01_b_Cleric",
+        "Chanter" => "Box_Package_RandomShop_Skin_A_s_01_b_Chanter",
+        _ => "",
+    };
+
+    /// <summary>Special Reward Skin Chest (533700136): ten skin vouchers per open from the random-shop pool for the character's class.</summary>
+    public List<(int ItemId, long Count)>? RollRandomShopSkinChest(string? className, int openCount, Random rng)
+    {
+        var package = RandomShopSkinClassPackage(className);
+        if (package.Length == 0 || !file.Packages.TryGetValue(package, out var entries) || entries.Length == 0) return null;
+        var rewards = new Dictionary<int, long>();
+        void Add(int item, long n) => rewards[item] = rewards.GetValueOrDefault(item) + n;
+        var opens = Math.Max(1, openCount);
+        for (var open = 0; open < opens; open++)
+        {
+            for (var t = 0; t < 10; t++)
+            {
+                var total = entries.Sum(e => (long)e[1]);
+                var pick = (long)(rng.NextDouble() * total);
+                foreach (var e in entries)
+                {
+                    if ((pick -= e[1]) >= 0) continue;
+                    Add(e[0], rng.Next(e[2], Math.Max(e[2], e[3]) + 1));
+                    break;
+                }
+            }
+        }
+        return rewards.Count == 0 ? null : rewards.Select(r => (r.Key, r.Value)).ToList();
+    }
+
     /// <summary>The rewards of opening <paramref name="count"/> boxes of a group, merged by item; null for an unknown group.</summary>
     public List<(int ItemId, long Count)>? Roll(string group, int selectIndex, int count, Random rng)
     {

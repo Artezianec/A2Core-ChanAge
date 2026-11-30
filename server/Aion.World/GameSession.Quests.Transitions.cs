@@ -6,7 +6,10 @@ namespace Aion.World;
 public sealed partial class GameSession
 {
     const int DreamCrossroadMap = 200001;
+    const int DawnBarracksLayerMap = 101001;
     const string DreamCrossroadAsharSpawner = "DreamCrossroad_Spawn_Ashar_1";
+    const string DawnBarracksKalidSpawner = "N_Kalid_L1_02";
+    const string AwakenedHopeBarracksEvent = "World_L_Barracks_04_MapEvent";
     const string RecoveryRoomTeleport = "DawnLegionBase_Indoor_Recovery";
     /// <summary>Brigade recovery room arrival cutscene (World_L_Starter_Layer_2_MapEvent PCTeleport after HQ1101070-style exit).</summary>
     const string RecoveryRoomCutscene = "Cutscene_L_A_Seq_1312";
@@ -20,6 +23,27 @@ public sealed partial class GameSession
             || saved.Any(r => r.Code == "HQ1102070" && r.Status == QuestLog.Incomplete && r.Step == 2);
         if (wake) replies.AddRange(IllusionCavaliersWakeInRecoveryRoom(now));
         replies.AddRange(EnsureIllusionCavaliersAshar(now));
+        replies.AddRange(EnsureAwakenedHopeBarracksCaelid(now));
+        return replies;
+    }
+
+    /// <summary>
+    /// HQ1102120 step 1: Caelid (N_Kalid_L1_02) is StartSpawner-only inside World_L_Barracks_04_MapEvent on map 101001.
+    /// Reusing a vacated Dawn barracks copy after an earlier meeting left dangling runs and no fresh event join.
+    /// </summary>
+    List<byte[]> EnsureAwakenedHopeBarracksCaelid(long now)
+    {
+        if (questLog?.Get("HQ1102120") is not { Status: QuestLog.Incomplete, Step: 1 }
+            || worldMap != DawnBarracksLayerMap || instanceKey == 0) return [];
+        var replies = new List<byte[]>();
+        if (!mapEventRuns.Any(r => r.Name == AwakenedHopeBarracksEvent && !r.Finished)
+            && MapEventData.Event(AwakenedHopeBarracksEvent) is { } def
+            && MapEventAutoStartHolds(def, now))
+            replies.AddRange(JoinNewEligibleMapEvents(now));
+        if (((IMapEventHost)this).SpawnerAlive(DawnBarracksKalidSpawner)) return replies.Count > 0 ? [.. replies, .. DrainMapEvents()] : replies;
+        DoSpawn(DawnBarracksKalidSpawner);
+        Note("HQ1102120: spawned Caelid in Dawn barracks office for Awakened Hope");
+        replies.AddRange(DrainMapEvents());
         return replies;
     }
 

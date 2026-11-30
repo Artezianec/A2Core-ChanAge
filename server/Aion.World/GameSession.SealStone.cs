@@ -74,7 +74,8 @@ public sealed partial class GameSession
         if (Store is not { } store || CharacterId is not { } character || !storedItems.TryGetValue(uid, out var row)) return [];
         var used = await Stored(async () => await store.ConsumeItemAsync(character, row.InstanceId, row.Revision, count, ct) ? [[]] : []);
         if (used.Count == 0) return [];
-        var replies = await InventoryChangesAsync(ct, 0, DecreaseItemUse);
+        ApplyStoredBagConsume(uid, count);
+        var replies = await InventoryChangesFromMemoryAsync(ct, 0, DecreaseItemUse);
         if (uid != sealStoneItem) replies.AddRange(await SealStoneSlotAsync(uid, row.TemplateId, ct));
         else if (!storedItems.ContainsKey(uid) && SealStoneRow() is { } next) replies.AddRange(await SealStoneSlotAsync(WireKey(next), next.TemplateId, ct));
         else if (!storedItems.ContainsKey(uid)) replies.AddRange(SealStoneSlotShown(0));

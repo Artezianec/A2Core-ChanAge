@@ -20,6 +20,7 @@ public sealed class FakeCharacterStore : INativeCharacterStore
 
     public List<CharacterState> States { get; } = [];
     public List<QuestRecord> Quests { get; } = [];
+    public List<QuestEnvironmentUseRecord> QuestEnvironmentUses { get; } = [];
     public List<ItemState> Items { get; } = [];
     public List<int> Wings { get; } = [];
     public List<(string Code, long Exp, int ItemCount)> Rewards { get; } = [];
@@ -277,8 +278,15 @@ public sealed class FakeCharacterStore : INativeCharacterStore
         return Task.FromResult<CharacterState?>(updated);
     }
 
-    public Task<IReadOnlyList<ItemState>> InventoryAsync(Guid character, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<ItemState>>(Items.ToList());
+    /// <summary>When set, <see cref="InventoryAsync"/> waits this long (simulates a slow Postgres inventory load).</summary>
+    public TimeSpan InventoryAsyncDelay { get; set; }
+
+    public async Task<IReadOnlyList<ItemState>> InventoryAsync(Guid character, CancellationToken ct)
+    {
+        if (InventoryAsyncDelay > TimeSpan.Zero)
+            await Task.Delay(InventoryAsyncDelay, ct);
+        return Items.ToList();
+    }
 
     /// <summary>The account's Quna wallet (the realm's); Quna items in <see cref="Items"/> are swept into it on the first load.</summary>
     public MemoryQunaWallet Quna { get; } = new();
@@ -328,6 +336,18 @@ public sealed class FakeCharacterStore : INativeCharacterStore
         var saved = quest with { Uid = index >= 0 ? Quests[index].Uid : Quests.Count + 100L };
         if (index >= 0) Quests[index] = saved; else Quests.Add(saved);
         return Task.FromResult(saved);
+    }
+
+    public Task<IReadOnlyList<QuestEnvironmentUseRecord>> QuestEnvironmentUsesAsync(Guid character, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<QuestEnvironmentUseRecord>>(QuestEnvironmentUses.ToList());
+
+    public Task<bool> SaveQuestEnvironmentUseAsync(Guid character, QuestEnvironmentUseRecord use, CancellationToken ct)
+    {
+        if (QuestEnvironmentUses.Any(u => u.MapId == use.MapId && u.EnvId == use.EnvId && u.UniqueKey == use.UniqueKey
+                && u.QuestCode == use.QuestCode && u.Step == use.Step && u.GoalIndex == use.GoalIndex))
+            return Task.FromResult(true);
+        QuestEnvironmentUses.Add(use);
+        return Task.FromResult(true);
     }
 
     public Task<bool> RemoveQuestAsync(Guid character, string code, CancellationToken ct) =>
@@ -381,8 +401,11 @@ public sealed class FakeCharacterStore : INativeCharacterStore
     public Dictionary<int, int> Skins { get; } = [];
     public Dictionary<int, int> SkinEquips { get; } = [];
 
+    /// <summary>Craft/gather masteries returned by ExtrasAsync.</summary>
+    public List<MasteryRecord> Masteries { get; } = [];
+
     public Task<CharacterExtras> ExtrasAsync(Guid character, CancellationToken ct) =>
-        Task.FromResult(new CharacterExtras(Titles.ToList(), new Dictionary<int, int>(TitleEquips), new Dictionary<int, int>(Skins), new Dictionary<int, int>(SkinEquips), []));
+        Task.FromResult(new CharacterExtras(Titles.ToList(), new Dictionary<int, int>(TitleEquips), new Dictionary<int, int>(Skins), new Dictionary<int, int>(SkinEquips), Masteries.ToList()));
 
     public Task<bool> GrantTitleAsync(Guid character, int titleId, CancellationToken ct) => Task.FromResult(Titles.Add(titleId));
 
@@ -791,6 +814,21 @@ public sealed class FakeCharacterStore : INativeCharacterStore
 
     public Task<IReadOnlyList<AchievementRecord>> AchievementsAsync(Guid character, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<AchievementRecord>>(Achievements.ToList());
+
+    /// <summary>Group reward steps already taken (GameSession.Achievements.cs group thresholds).</summary>
+    public List<(int Group, int Step)> GroupRewardsTaken { get; } = [];
+
+    public Task<IReadOnlyList<(int Group, int Step)>> GroupRewardsTakenAsync(Guid character, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<(int, int)>>(GroupRewardsTaken.ToList());
+
+    public Task<bool> TakeGroupRewardAsync(Guid character, int groupId, int step, IReadOnlyList<(int TemplateId, long Count)> items, CancellationToken ct)
+    {
+        if (GroupRewardsTaken.Contains((groupId, step))) return Task.FromResult(false);
+        GroupRewardsTaken.Add((groupId, step));
+        var wire = Items.Count == 0 ? 5000 : Items.Max(i => i.WireId) + 1;
+        foreach (var (template, quantity) in items) Items.Add(BagItem(template, quantity, wire++));
+        return Task.FromResult(true);
+    }
 
     public Task<bool> SaveAchievementsAsync(Guid character, IReadOnlyList<AchievementRecord> records, CancellationToken ct)
     {

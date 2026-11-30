@@ -201,6 +201,11 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     long nextSpawnAt;
     byte[]? deferredPrepare;
     long nextPrepareAt;
+    /// <summary>2.0.13 merged select+load: env spawns are stripped from the deferred burst and sent on 0x6AF4 instead.</summary>
+    bool v213DeferEnvObjectSpawns;
+    /// <summary>2.0.13 only: ticks must not send 0x3634 until the client finishes loading (0x6AF4 or 0x3622 after 0x3621).</summary>
+    bool v213AwaitingLoadComplete;
+    bool V213BlockPrematureEnvSpawns => ProtocolWireProfile.Uses2013GameWire && v213AwaitingLoadComplete;
     bool sprinting;
     /// <summary>Sitting (CharRestStart_RQ 0x3747 until CharRestStop_RQ 0x374a, a move or combat); recovery is <see cref="RestRegenFactor"/> times faster.</summary>
     public bool Resting { get; private set; }
@@ -373,12 +378,13 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         lastNow = now;
         if (plain.Length < 2) return [];
         var header = Opcode(plain);
-        if (plain.Length == 2 && header is 0x383a or 0x383c)
+        if (plain.Length == 2 && header is CombatStateOnRq or CombatStateOffRq)
         {
-            // Every cast is bracketed by 0x383a/0x383c (u16 result replies). The player enters combat with the accepted cast
-            // (EnterCombat) and leaves ~3.5 s after the last action, not on 0x383c.
+            // Every cast is bracketed by 0x383a/0x383c (u16 result replies). The official 2.0.13 server only
+            // acks them (0x383b/0x383d): the player enters combat with the accepted cast (EnterCombat) and
+            // leaves ~3.5 s after the last action in TickAsync, which is what sends 0x8d21 true/false.
             var replies = new List<byte[]> { GamePackets.RequestAck(header) };
-            if (header == 0x383a && inCombat) combatUntil = now + CombatTimeoutMs;
+            if (header == CombatStateOnRq && inCombat) combatUntil = now + CombatTimeoutMs;
             return replies;
         }
         if (header == 0x3602 && plain.Length >= 10) return [GamePackets.Ping(BitConverter.ToUInt64(plain, 2), now)];
@@ -496,10 +502,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
                 cast.AddRange(CastReplies(plain, now));
                 LogSkillCastFromReplies(plain, cast);
                 if (worldPlayer?.Map is { } castMap) castMap.Broadcast(worldPlayer, cast.Where(SharedCastPacket));
-                cast.AddRange(await SealStoneConsumedAsync(ct));
-                cast.AddRange(await QuestKillsAsync(ct));
-                cast.AddRange(await KillExperienceAsync(ct));
-                return await WithMapEventClearsFlushedAsync(cast, ct);
+                ScheduleCastFollowUp(ct);
+                return cast;
             }
             case SkillGroundReadyRq or SkillGroundStartRq or SkillGroundStopRq:
                 return await GroundSkillAsync(header, plain, now, ct);
@@ -522,8 +526,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             {
                 var cast = HandleBasicAtkRequest(plain, now);
                 if (worldPlayer?.Map is { } basicMap) basicMap.Broadcast(worldPlayer, cast.Where(SharedCastPacket));
-                cast.AddRange(await SealStoneConsumedAsync(ct));
-                return await WithMapEventClearsFlushedAsync(cast, ct);
+                ScheduleCastFollowUp(ct);
+                return cast;
             }
             case BasicAtkToggleOnRq when plain.Length == 2:
                 return HandleBasicAtkToggleOn(now);
@@ -617,7 +621,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             }
             case RidePackets.UseRebirthRq when plain.Length == 3: return UseRebirth(plain[2] != 0, now);
             case RidePackets.LevelUpRq when plain.Length == 6: return await LevelUpRideAsync(BitConverter.ToInt32(plain, 2), ct);
-            case RidePackets.GetOnRq when plain.Length == 6: return await GetOnRideAsync(BitConverter.ToInt32(plain, 2), ct);
+            case RidePackets.GetOnRq when plain.Length == 6: return await GetOnRideAsync(BitConverter.ToInt32(plain, 2), now, ct);
             case RidePackets.GetOffRq when plain.Length == 3: return GetOffRide(plain[2] != 0);
             case RidePackets.DefaultSetRq when plain.Length == 6: return await SetDefaultRideAsync(BitConverter.ToInt32(plain, 2), ct);
             case 0x562f when plain.Length == 10 && inventory.ContainsKey(BitConverter.ToInt64(plain, 2)):
@@ -730,9 +734,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             case SkillLevelResetRq: return await SkillLevelResetAsync(plain, ct);
             // InteractEnvObjStop_RQ {key}: a timed interaction cancelled (moved, or the client's cancel).
             case 0x363d when QuestKey(plain, 2) is { } stopKey:
-                if (pendingUse?.Key == stopKey) pendingUse = null;
-                if (pendingGatherLoss?.Key == stopKey) pendingGatherLoss = null;
-                return [GamePackets.InteractEnvObjStopReply(stopKey)];
+                return await WithMapEventClearsFlushedAsync(await InteractEnvObjStopAsync(stopKey, now, ct), ct);
             // The key as sent even when it is no longer among the targets (after a layer move): the failure reply below needs it
             // (NpcKeyFromBody only resolves present keys, which made that branch unreachable).
             case 0xe242 when (NpcKeyFromBody(plain) ?? QuestKey(plain, 2)) is { } npcKey:
@@ -824,11 +826,11 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
                 return await Stored(async () =>
                 {
                     await EnsureExtendedCharacterSlotsAsync(ct);
+                    SyncExtendedSlotsToClient();
                     return
                     [
                         GamePackets.LoginCharacters([], $"{loginIdentity.AccountSid}:{loginIdentity.Guid}", Store.WorldId.ToString(System.Globalization.CultureInfo.InvariantCulture),
                             GamePackets.CommServerKey, now, isBornServer: true, chatEnableLevel: 0, extendedSlotCount: ExtendedCharacterSlotCount),
-                        ExtendedSlotPacket(),
                     ];
                 });
         }
@@ -841,23 +843,31 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     /// <summary>
     /// 0x3625 Lobby_RQ (back to character selection, or cancel out of creation with a slot byte):
     /// save, leave the world, answer 0x3626 with the account's characters as stored now (class, level
-    /// and ascension changes show), plus 0x3A16 extended slot count.
+    /// and ascension changes show) and _extended_character_slot_count.
     /// Development logins store nothing and get an empty list (the client offers creation).
     /// </summary>
     async Task<List<byte[]>> LobbyAsync(long now, CancellationToken ct)
     {
+        var wasInWorld = InWorld;
+        var returnKey = playerKey;
+        if (wasInWorld && position is { } here)
+            BroadcastWarpLeave(0, cutscene: false);
         await FlushDeferredPersistenceAsync(now, ct);
         await CheckpointAsync(now, force: true, ct);
+        var disappear = wasInWorld ? LobbyReturnDisappear(returnKey) : null;
         LeaveWorld();
-        if (Store is null) return [GamePackets.LobbyCharacters([])];
+        if (Store is null) return disappear is null ? [GamePackets.LobbyCharacters([])] : [disappear, GamePackets.LobbyCharacters([])];
         // The plain (uncompressed) full list. Settled live 2026-10-19 from the client recordings of the four research
         // variants: after the plain full list the player picked a character 6 s later; the compressed one made the client
         // drop the connection and log in again; the empty ones showed no characters.
-        return await Stored(async () =>
+        var lobby = await Stored(async () =>
         {
             await EnsureExtendedCharacterSlotsAsync(ct);
-            return LobbyCharacterReplies(await LobbyCharactersAsync(ct));
+            SyncExtendedSlotsToClient();
+            return LobbyCharacterReplies(await LobbyCharactersAsync(ct), ExtendedCharacterSlotCount);
         });
+        if (disappear is null) return lobby;
+        return [disappear, ..lobby];
     }
 
     /// <summary>World state ends with the character; the next selection starts it again.</summary>
@@ -885,6 +895,14 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         unlockUpdateSent = false;  // the next world entry re-locks chat in 0xe257 and needs 0xe258 again
         legionEntryQueryDone = false;
         reloading = false;
+        deferredEntry = null;
+        deferredSpawn = null;
+        deferredPrepare = null;
+        nextStage2At = 0;
+        nextSpawnAt = 0;
+        nextPrepareAt = 0;
+        v213DeferEnvObjectSpawns = false;
+        v213AwaitingLoadComplete = false;
     }
 
 
@@ -1233,6 +1251,12 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             replies.AddRange(RefreshStats());
             var level = EquipItemLevel();
             replies.Add(GamePackets.ItemEquipLevelChange(level, level));
+            // 2.0.13 keeps the HUD combat power live after a gear change.
+            if (WireContext.Current == WireVersion.V213)
+            {
+                RecomputeCombatPower();
+                replies.Add(CharCombatPowerUpdate());
+            }
             // Also to the wearer: without it the own model kept its old look (live 2026-10-15).
             if (EquipChange(before, level) is { } change)
             {
@@ -1282,6 +1306,28 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     {
         if (Store is not { } store || CharacterId is not { } character) return [];
         var items = await LoadInventoryAsync(store, character, ct, hints);
+        return await InventoryDiffWireAsync(items, increase, decrease, hints, update, ct);
+    }
+
+    /// <summary>Diffs the wire inventory from what the client already has without reloading bags from Postgres (after a known local consume).</summary>
+    Task<List<byte[]>> InventoryChangesFromMemoryAsync(CancellationToken ct, byte increase, byte decrease, IReadOnlyDictionary<long, int>? hints = null, byte update = 0) =>
+        Store is null || CharacterId is null
+            ? Task.FromResult<List<byte[]>>([])
+            : InventoryDiffWireAsync(WireInventoryItems(hints), increase, decrease, hints, update, ct);
+
+    List<InventoryItem> WireInventoryItems(IReadOnlyDictionary<long, int>? hints = null) =>
+        Layout(WithVirtualQuna(storedItems.Values), selected?.WireId ?? 0, data, inventory, hints);
+
+    /// <summary>Applies a bag consume already persisted so <see cref="InventoryChangesFromMemoryAsync"/> can emit 0x561b without InventoryAsync.</summary>
+    void ApplyStoredBagConsume(long uid, int count)
+    {
+        if (!storedItems.TryGetValue(uid, out var row) || row.Location != "bag" || count <= 0) return;
+        if (row.Quantity <= count) storedItems.Remove(uid);
+        else storedItems[uid] = row with { Quantity = row.Quantity - count, Revision = row.Revision + 1 };
+    }
+
+    async Task<List<byte[]>> InventoryDiffWireAsync(List<InventoryItem> items, byte increase, byte decrease, IReadOnlyDictionary<long, int>? hints, byte update, CancellationToken ct)
+    {
         var changes = new List<ItemModification>();
         var gained = new List<(int ItemId, long Count)>();
         foreach (var item in items)
@@ -1341,13 +1387,13 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
                 // _server_race: the picked world's race (each world holds one race, as an official server), else the race
                 // of the account's characters (0 when none, CANDIDATE "not chosen"; a new account then saw its own race's
                 // text scrambled).
+                SyncExtendedSlotsToClient();
                 return
                 [
                     NativeFraming.CompressedEnvelope(GamePackets.LoginCharacters(characters,
                         $"{loginIdentity.AccountSid}:{loginIdentity.Guid}", Store.WorldId.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         GamePackets.CommServerKey, now, serverRace: worldRace ?? (races.Count == 1 ? races[0] : 0), isAdmin: ClientLobbyAdmin,
                         extendedSlotCount: ExtendedCharacterSlotCount)),
-                    ExtendedSlotPacket(),
                 ];
             });
         // A '$' placeholder with the spawn position loads by itself; the origin record leaves
@@ -1475,11 +1521,12 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         var reason = await CreateRefusalAsync(store, refused, plain, ct);
         LogCharacterCreate(refused, accepted: false, CreationAccountRace(await store.LobbyAsync(ct)), resultCode: reason);
         await EnsureExtendedCharacterSlotsAsync(ct);
+        SyncExtendedSlotsToClient();
         var lobby = await LobbyCharactersAsync(ct);
         return
         [
             GamePackets.CharacterCreated(refused.Name, refused.Gender, 1, 1, 0, 0, refused.CustomizingData, refused.VoiceType, refused.SlotNo, now, result: reason),
-            ..LobbyCharacterReplies(lobby),
+            ..LobbyCharacterReplies(lobby, ExtendedCharacterSlotCount),
         ];
     }
 
@@ -1601,6 +1648,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
                 await LoadGuildAsync(store, state.Summary.CharacterId, ct);
                 await LoadGodstoneCollectionAsync(store, state.Summary.CharacterId, ct);
                 await LoadQuestsAsync(store, state.Summary.CharacterId, state.Race, ct);
+                await LoadQuestEnvUsesAsync(store, state.Summary.CharacterId, ct);
                 LoadDuty(settings);   // GameSession.Duty.cs (after the quests: held duty quests only)
                 engraved.Clear();
                 engraved.AddRange(await store.TeleportArtifactsAsync(state.Summary.CharacterId, ct));
@@ -1723,7 +1771,10 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
 
             // 2.0.13 merges selection and load: build the world state now, split it into the official
             // state burst, the lists and the post-LoadComplete spawn burst.
+            v213AwaitingLoadComplete = true;
+            v213DeferEnvObjectSpawns = true;
             var all = await LoadCompleteAsync(new PacketWriter().U16(0x3622).I32((int)key).Zeros(12).ToArray(), now, ct);
+            v213DeferEnvObjectSpawns = false;
             all.Add(GamePackets.ClientSettings(playerKey, state.WireId, state.Appearance));
             all.Add(GamePackets.NcGuardData());
             all.RemoveAll(b => b.Length >= 2 && (b[0] | b[1] << 8) == 0x3623);
@@ -1753,7 +1804,10 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     static int EntryPriority(byte[] body) => body.Length >= 2 ? (body[0] | body[1] << 8) switch
     {
         0x382a => 0, 0x5684 => 1, 0xffab => 2, 0xe263 => 3,
-        0x364a => 4, 0x3656 => 5, 0x8d00 => 6, 0xe25a => 7, 0x61a0 => 8,
+        0x364a => 4, 0x3656 => 5, 0x8d00 => 6, 0x561d when WireContext.Current == WireVersion.V213 => 6, 0xe25a => 7, 0x61a0 => 8,
+        ModernPackets.InitKinaLimitStatusNt => 9, ModernPackets.InitGatherLimitStatusNt => 10,
+        ModernPackets.AccountCurrencyLimitStatusNt => 11, ModernPackets.OdEnergyCubeCeilingInfoNt => 12,
+        ModernPackets.GuildCraftRecipeListNt => 13, ModernPackets.RetrievePostNoticeInfoNt => 14,
         _ => 100,
     } : 100;
 
@@ -1775,7 +1829,9 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     /// </summary>
     async Task<List<byte[]>> LoadCompleteV13Async(byte[] plain, long now, CancellationToken ct)
     {
-        var replies = new List<byte[]> { GamePackets.ServerEnterMapPos(position ?? spawn?.Position ?? GamePackets.SpawnPosition) };
+        v213AwaitingLoadComplete = false;
+        var at = position ?? spawn?.Position ?? GamePackets.SpawnPosition;
+        var replies = new List<byte[]> { GamePackets.ServerEnterMapPos(at) };
         if (deferredSpawn is { Count: > 0 } burst)
         {
             var fresh = RefreshNpcAppearPackets(burst);
@@ -1791,6 +1847,9 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             replies.AddRange(await LoadCompleteAsync(legacy, now, ct));
             replies.RemoveAll(b => b.Length >= 2 && (b[0] | b[1] << 8) is 0x3623 or 0x3634);
         }
+        shownObjects.Clear();
+        shownTriggers.Clear();
+        replies.AddRange(EnvObjectSpawnsAfterLoadV13(at, now));
         return replies;
     }
 
@@ -1957,6 +2016,9 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             replies.Add(resources.Maxima());
         }
         RecomputeCombatPower();
+        // Official 2.0.13 entry (#4702/#4764/#4766/#4828) sends both the gear score and the combat power;
+        // 0x561D already rides with InventoryDepotSyncPackets, so only combat power is added here.
+        if (WireContext.Current == WireVersion.V213) replies.Add(CharCombatPowerUpdate());
         replies.Add(GamePackets.MyCharAppear(new MyCharacterAppear
             {
                 ToggleFlags = sealStoneOn ? 1 : 0,
@@ -1979,6 +2041,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
                 WingId = wingId, Fp = resources.Fp, FpMax = resources.FpMax,
                 EquipItemLevel = armed, HighestTotalItemLevel = armed,
                 CombatPower = combatPower,
+                GatherLevel = gatherLevel, GatherExp = gatherExp, CraftMasteries = craftMastery,
                 SubzoneId = Subzones.SubzoneIdAt(mapId, at),
                 V13 = ProtocolWireProfile.Uses2013GameWire,
                 Abnormals = ProtocolWireProfile.Uses2013GameWire
@@ -2119,7 +2182,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         replies.AddRange(EnsureAliveAfterLoad());
         replies.AddRange(ApplyQuestWorldGating(now));
         replies.AddRange(NpcsAtEntry(at));
-        replies.AddRange(KibeliskSpawns(mapId, now));
+        if (!DeferEnvObjectSpawnsForLoad)
+            replies.AddRange(KibeliskSpawns(mapId, now));
         if (!shortLoad) replies.Add(MonolithListAtEntry());
         if (!shortLoad)
         {
@@ -2146,10 +2210,12 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         {
             usedObjects.Clear();
             ResetEnvObjHits();
+            if (instanceKey == 0) SeedUsedObjectsFromReceipts(mapId);
         }
         pendingUse = null;
         pendingGatherLoss = null;
-        replies.AddRange(ObjectVisibility(at, now));
+        if (!DeferEnvObjectSpawnsForLoad)
+            replies.AddRange(ObjectVisibility(at, now));
         if (keepInstanceEnvState && WorldObjects.HasCarryBoxes(mapId)
             && bombTowerPeakSpent == 0
             && mapEventRuns.Any(r => !r.Finished && r.StageOrder == 1 && GameSession.BombTowerCreditsFromRun(r) == 0))
@@ -2165,8 +2231,19 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         if (fresh && selected is { } loginWho && Store is { } loginStore)
             selected = await loginStore.RecordLoginAsync(loginWho, now, ct) ?? loginWho;
         if (fresh) replies.AddRange(await AutoUsePendingItemsAsync(now, ct));
+        if (SendEnvObjectSpawnsAfterLoad)
+        {
+            v213AwaitingLoadComplete = false;
+            replies.AddRange(EnvObjectSpawnsAfterLoadV13(at, now));
+        }
         return replies;
     }
+
+    /// <summary>2.0.13: 0x3634 is not sent with the entry burst; Kibelisks and nearby quest env objects follow the load reply.</summary>
+    bool DeferEnvObjectSpawnsForLoad =>
+        v213DeferEnvObjectSpawns || ProtocolWireProfile.Uses2013GameWire;
+    bool SendEnvObjectSpawnsAfterLoad =>
+        ProtocolWireProfile.Uses2013GameWire && !v213DeferEnvObjectSpawns;
 
     // ---------- Casts and combat (tools/starter_casts.py) ----------
 
@@ -2506,6 +2583,14 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         replies.AddRange(PlaceTrap(skill, request, (byte)actionUid, now));
         replies.AddRange(PlaceZone(skill, request, (byte)actionUid, now));
         return Finish(replies);
+    }
+
+    /// <summary>Ends combat when the timeout has elapsed and returns 0x8d21 off for the client (mount, skills).</summary>
+    List<byte[]> LeaveCombatIfTimedOut(long now)
+    {
+        if (!inCombat || now < combatUntil) return [];
+        inCombat = false;
+        return [GamePackets.CombatState(playerKey, false)];
     }
 
     /// <summary>
@@ -2948,6 +3033,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         // #14301 back 3); ours sent 1 every time. Live 2026-10-19: after a seamless layer move (reason 12) the client never
         // resumed play (no UpdateVisibleLen 0x3651, no movement) while a plain teleport worked: a repeated ticket is a suspect.
         loadTicket++;
+        if (ProtocolWireProfile.Uses2013GameWire) v213AwaitingLoadComplete = true;
         return [.. ending, GamePackets.PrepareEnterMap(loadTicket, mapId, at, now, reason: reason, effect: effect, cutscene: cutscene)];
     }
 
@@ -3460,6 +3546,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         replies.AddRange(BuffTick(now));
         replies.AddRange(DropTick(now));
         replies.AddRange(MapEventTick(now));
+        if (position is { } overlapAt && mapEventRuns.Count > 0)
+            replies.AddRange(await MaybeCreditEnvObjOverlapAsync(overlapAt, now, ct));
         replies.AddRange(InstanceTick(now));
         replies.AddRange(AbyssTick(now));
         replies.AddRange(AirspaceWorldTick(now));
@@ -3499,11 +3587,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         worldPlayer?.Map?.BroadcastAll(respawned, worldPlayer);
         replies.AddRange(Visible(respawned));
         replies.AddRange(NpcVisibilityTick(now));
-        if (inCombat && now >= combatUntil)
-        {
-            inCombat = false;
-            replies.Add(GamePackets.CombatState(playerKey, false));
-        }
+        replies.AddRange(LeaveCombatIfTimedOut(now));
         // An invisible GM is not seen: NPCs neither aggro nor keep chasing.
         if (worldPlayer?.Map is { } aiMap)
         {

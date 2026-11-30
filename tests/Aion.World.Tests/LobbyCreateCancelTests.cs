@@ -40,10 +40,9 @@ public sealed class LobbyCreateCancelTests
         var cancelSlot = GameSession.DefaultLobbySlots + 1;
         var replies = await session.HandleAsync(PacketWriter.Opcode(0x3625).U8(cancelSlot).ToArray(), Now + 1);
 
-        Assert.Equal(2, replies.Count);
+        Assert.Single(replies);
         Assert.Equal(0x3626, GameSessionTestHelpers.Op(replies[0]));
-        Assert.Equal(0x3A16, GameSessionTestHelpers.Op(replies[1]));
-        Assert.Equal(GameSession.MaxExtendedLobbySlots, replies[1][2]);
+        Assert.Equal(GameSession.MaxExtendedLobbySlots, replies[0][^1]);
         Assert.Equal(4, LobbyCharacterCount(replies[0]));
         foreach (var wire in new[] { 100, 101, 102, 103 })
             Assert.Contains(System.Text.Encoding.UTF8.GetBytes($"Hero{wire}"), replies[0]);
@@ -88,11 +87,10 @@ public sealed class LobbyCreateCancelTests
             new PacketWriter().U16(0x361b).String("DarkNew").U8(1).U32((uint)DarkCreationId()).Bytes([1]).U8(0).U8(darkSlot).U8(0).ToArray(),
             Now + 1);
 
-        Assert.Equal(3, refused.Count);
+        Assert.Equal(2, refused.Count);
         Assert.Equal(0x361c, GameSessionTestHelpers.Op(refused[0]));
         Assert.Equal(GamePackets.CreateInvalidServerRace, CreateRefusalCode(refused));
         Assert.Equal(0x3626, GameSessionTestHelpers.Op(refused[1]));
-        Assert.Equal(0x3A16, GameSessionTestHelpers.Op(refused[2]));
         Assert.Equal(4, LobbyCharacterCount(refused[1]));
     }
 
@@ -109,7 +107,7 @@ public sealed class LobbyCreateCancelTests
             Now + 1);
 
         var cancel = await session.HandleAsync(PacketWriter.Opcode(0x3625).U8(7).ToArray(), Now + 2);
-        Assert.Equal(2, cancel.Count);
+        Assert.Single(cancel);
         Assert.Equal(4, LobbyCharacterCount(cancel[0]));
     }
 

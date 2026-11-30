@@ -29,9 +29,16 @@ public sealed record WorldObject(
     [property: JsonPropertyName("monolith")] bool Monolith = false,
     [property: JsonPropertyName("pool")] int? Pool = null,
     [property: JsonPropertyName("pool_slots")] int[]? PoolSlots = null,
-    [property: JsonPropertyName("rift")] string? Rift = null)
+    [property: JsonPropertyName("rift")] string? Rift = null,
+    [property: JsonPropertyName("usage")] string Usage = "",
+    [property: JsonPropertyName("despawn")] bool Despawn = false,
+    [property: JsonPropertyName("finish_duration")] int FinishDuration = 0,
+    [property: JsonPropertyName("collision_radius")] double CollisionRadius = 0,
+    [property: JsonPropertyName("collision_height")] double CollisionHeight = 0)
 {
     public Vector3d At => new(Position[0], Position[1], Position[2]);
+
+    public bool IsOverlapUsage => string.Equals(Usage, "Overlap", StringComparison.Ordinal);
 
     /// <summary>
     /// ERelationshipEntity EnvObj_Destroy: the client targets and attacks it as an enemy and never sends InteractEnvObj_RQ;
@@ -94,6 +101,29 @@ public static class WorldObjects
     public const double VisibleRange = 6000;
     /// <summary>Slack on EnvObjData InteractRange for latency and collision radii.</summary>
     public const double InteractSlack = 400;
+    /// <summary>EnvObj cylinder radius when world-objects.json has no collision_radius yet (chunk A).</summary>
+    public const double DefaultCollisionRadius = 50;
+    /// <summary>EnvObj cylinder height when world-objects.json has no collision_height yet (chunk A).</summary>
+    public const double DefaultCollisionHeight = 180;
+    /// <summary>Player capsule height for vertical reach on F-use (matches NpcAi combat cylinder).</summary>
+    public const double PlayerCollisionHeight = 180;
+
+    /// <summary>
+    /// Capsule reach for InteractEnvObj_RQ: horizontal distance within interact range + slack after object and player radii;
+    /// vertical overlap of the two cylinders (EnvObjData collision when exported, else defaults above).
+    /// </summary>
+    public static bool WithinInteractReach(WorldObject o, Vector3d at)
+    {
+        var objR = o.CollisionRadius > 0 ? o.CollisionRadius : DefaultCollisionRadius;
+        var objH = o.CollisionHeight > 0 ? o.CollisionHeight : DefaultCollisionHeight;
+        var dx = at.X - o.Position[0];
+        var dy = at.Y - o.Position[1];
+        var dz = at.Z - o.Position[2];
+        var horiz = Math.Sqrt(dx * dx + dy * dy);
+        var horizGap = Math.Max(0, horiz - objR - NpcAi.PlayerRadius - o.InteractRange - InteractSlack);
+        var vertGap = Math.Max(0, Math.Abs(dz) - (objH + PlayerCollisionHeight) * 0.5);
+        return horizGap <= 0 && vertGap <= 0;
+    }
     /// <summary>ERelationshipEntity::EnvObj_Destroy (usmap).</summary>
     public const int DestroyRelationship = 15;
 
@@ -150,6 +180,27 @@ public static class WorldObjects
         return (objects, triggers);
     }
 
+    sealed record SupplementMapsFile([property: JsonPropertyName("maps")] Dictionary<string, WorldObject[]>? Maps);
+
+    static readonly Lazy<Dictionary<string, WorldObject[]>> envObjSupplements = new(LoadEnvObjSupplements);
+
+    static Dictionary<string, WorldObject[]> LoadEnvObjSupplements()
+    {
+        using var stream = typeof(WorldObjects).Assembly.GetManifestResourceStream("envobj-supplements.json");
+        if (stream is null) return [];
+        var doc = JsonSerializer.Deserialize<SupplementMapsFile>(stream) ?? new SupplementMapsFile([]);
+        return doc.Maps ?? [];
+    }
+
+    static void AppendEnvObjSupplements(int mapId, List<WorldObject> objList)
+    {
+        var key = mapId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (!envObjSupplements.Value.TryGetValue(key, out var extra) || extra.Length == 0) return;
+        foreach (var o in extra)
+            if (objList.Any(x => x.Env == o.Env && x.At == o.At)) continue;
+            else objList.Add(o);
+    }
+
     /// <summary>Map.dat 800xxx district overlays (doors, triggers) merged onto the parent field map; not instance interiors.</summary>
     static bool FieldGimmickOverlay(int mapId) => mapId is >= 800_000 and < 900_000;
 
@@ -166,8 +217,15 @@ public static class WorldObjects
             .Where(id => !FieldGimmickOverlay(id)).ToHashSet();
     });
 
-    public static IReadOnlyList<WorldObject> ObjectsOn(int mapId) =>
-        fieldComposed.Value.Objects.TryGetValue(mapId, out var composed) ? composed : Map(mapId)?.Objects ?? [];
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<int, WorldObject[]> objectsOn = new();
+
+    public static IReadOnlyList<WorldObject> ObjectsOn(int mapId) => objectsOn.GetOrAdd(mapId, id =>
+    {
+        var baseList = fieldComposed.Value.Objects.TryGetValue(id, out var composed) ? composed : Map(id)?.Objects ?? [];
+        var list = baseList.ToList();
+        AppendEnvObjSupplements(id, list);
+        return list.ToArray();
+    });
 
     public static IReadOnlyList<TriggerArea> TriggersOn(int mapId) =>
         fieldComposed.Value.Triggers.TryGetValue(mapId, out var composed) ? composed : Map(mapId)?.Triggers ?? [];

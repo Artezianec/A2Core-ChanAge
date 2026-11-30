@@ -23,6 +23,7 @@ public sealed partial class GameSession
         if (resources is null || now < fogCheckAt) return [];
         fogCheckAt = now + FogCheckMs;
         var replies = ObjectVisibility(at, now);
+        replies.AddRange(await MaybeCreditEnvObjOverlapAsync(at, now, ct));
         replies.AddRange(await TryMonolithProximityResonateAsync(at, now, ct));
         replies.AddRange(await AreaQuestsAsync(at, ct));
         if (Subzones.GroupAt(worldMap, at) is { } group && !fog.Contains(group)) replies.AddRange(await OpenFogAsync([group], ct));
@@ -41,8 +42,8 @@ public sealed partial class GameSession
     /// <summary>
     /// Objects a map event's UseEnvObj objective consumed in this layer: gone for this player (OBSERVED 2026-10-19: each phoenix egg of
     /// HQ002 despawned 100 ms after its use, 0x3635 state 4 reason 3, and never came back; before this they could be used without end).
+    /// Field maps also hide placements with persisted use receipts (GameSession.QuestEnvObjLifetime.cs).
     /// </summary>
-    readonly HashSet<int> usedObjects = [];
     /// <summary>Map-event EnvObjChangePhase per object index on this map layer.</summary>
     readonly Dictionary<int, byte> envObjPhase = [];
     /// <summary>Map-event SetEnvObjCanInteract; when absent the client default is interactable.</summary>
@@ -53,7 +54,7 @@ public sealed partial class GameSession
     internal void SetPendingUseForTests(int index, int key, long dueMs) => pendingUse = (index, key, dueMs);
 
     internal bool EnvObjAvailableForUse(int index, WorldObject o, long now) =>
-        !usedObjects.Contains(index) && !Gathered(index, now) && !Broken(index, now) && !CarryBoxGone(index, now)
+        !ObjectConsumed(index) && !Gathered(index, now) && !Broken(index, now) && !CarryBoxGone(index, now)
         && PlayerMayUseEnvObj(index, o);
 
     byte[] EnvObjSpawnPacket(int index, WorldObject o, long now)
@@ -68,6 +69,7 @@ public sealed partial class GameSession
 
     void PushEnvObjSpawn(int index, WorldObject o, long now)
     {
+        if (V213BlockPrematureEnvSpawns) return;
         mapEventOut.Add(EnvObjSpawnPacket(index, o, now));
         foreach (var notice in MonolithEnvObjNotices(index, o)) mapEventOut.Add(notice);
     }
@@ -77,6 +79,7 @@ public sealed partial class GameSession
     /// <summary>Spawns quest objects within WorldObjects.VisibleRange (0x3634) and despawns those left behind (0x3635).</summary>
     List<byte[]> ObjectVisibility(Vector3d at, long now)
     {
+        if (V213BlockPrematureEnvSpawns) return [];
         var replies = new List<byte[]>();
         var objects = WorldObjects.ObjectsOn(worldMap);
         // The objects shown (to despawn) and those placed in range (SpatialGrid), in index order.
@@ -95,7 +98,7 @@ public sealed partial class GameSession
                 replies.Add(GamePackets.EnvObjDespawn(WorldObjects.FirstKey + i));
                 continue;
             }
-            if (near && !Gathered(i, now) && !Broken(i, now) && !CarryBoxGone(i, now) && !usedObjects.Contains(i) && shownObjects.Add(i))
+            if (near && !Gathered(i, now) && !Broken(i, now) && !CarryBoxGone(i, now) && !ObjectConsumed(i) && shownObjects.Add(i))
             {
                 replies.Add(EnvObjSpawnPacket(i, o, now));
                 replies.AddRange(MonolithEnvObjNotices(i, o));
@@ -181,6 +184,32 @@ public sealed partial class GameSession
     /// (the official order of the player's own interaction, capture 20261013-144836 #10090-10093) and UseEnvObj quest
     /// progress. Without 0x8d6d/0x363b the client kept the interaction (the gather result panel) open.
     /// </summary>
+    /// <summary>
+    /// 0x363d InteractEnvObjStop_RQ: the client cancels a channel early, or sends stop when the bar ends (standing still).
+    /// If the channel time has elapsed, complete the use instead of dropping pendingUse (WaterCrack and similar quest objects).
+    /// </summary>
+    async Task<List<byte[]>> InteractEnvObjStopAsync(int stopKey, long now, CancellationToken ct)
+    {
+        if (pendingUse is { } use && use.Key == stopKey)
+        {
+            if (now >= use.DueMs)
+            {
+                pendingUse = null;
+                return [GamePackets.InteractEnvObjStopReply(stopKey),
+                    .. await CompleteUseAsync(use.Index, ct, now)];
+            }
+            pendingUse = null;
+            return
+            [
+                GamePackets.InteractEnvObjStopReply(stopKey),
+                GamePackets.InteractEnvObjFinishState(stopKey),
+                GamePackets.InteractEnvObjAvailableState(stopKey),
+            ];
+        }
+        if (pendingGatherLoss?.Key == stopKey) pendingGatherLoss = null;
+        return [GamePackets.InteractEnvObjStopReply(stopKey)];
+    }
+
     async Task<List<byte[]>> UseObjectAsync(byte[] plain, long now, CancellationToken ct)
     {
         var objects = WorldObjects.ObjectsOn(worldMap);
@@ -202,18 +231,20 @@ public sealed partial class GameSession
         foreach (var key in EnvObjKeys(plain))
             if (key is { } k && k - WorldObjects.FirstKey is var i && i >= 0 && i < objects.Count) { index = i; break; }
         // No such object: refuse it, or the client waits for the reply with the player locked.
-        if (index is not { } found || Gathered(found, now) || Broken(found, now) || CarryBoxGone(found, now) || usedObjects.Contains(found))
+        if (index is not { } found || Gathered(found, now) || Broken(found, now) || CarryBoxGone(found, now) || ObjectConsumed(found))
             return [GamePackets.InteractEnvObjReply(EnvObjKeys(plain).FirstOrDefault(k => k is not null) ?? 0, 1)];
         var o = objects[found];
         var key2 = WorldObjects.FirstKey + found;
         if (o.FlightRing) return FlyThroughRing(key2, now);
+        if (o.IsOverlapUsage)
+            return [GamePackets.InteractEnvObjReply(key2, 1), GamePackets.InteractEnvObjAvailableState(key2)];
         // A refusal carries the available state too, so the client's interaction never stays open on it.
         if (!PlayerMayUseEnvObj(found, o) || CarryRefused(o)) return [GamePackets.InteractEnvObjReply(key2, 1), GamePackets.InteractEnvObjAvailableState(key2)];
         if (EnvObjCombatPowerRefused(found, o)) return [GamePackets.InteractEnvObjReply(key2, 1), GamePackets.InteractEnvObjAvailableState(key2)];
         if (PoolOrRiftRefusal(found, o, key2, now) is { } poolRefused) return poolRefused;   // hidden cubes and rifts (GameSession.Rifts.cs)
         if (o.Gather is not null && GatherFailReason(o) is { } gatherFail) return GatherRefusedPackets(key2, gatherFail);
-        if (position is { } at && Math.Sqrt(Math.Pow(at.X - o.Position[0], 2) + Math.Pow(at.Y - o.Position[1], 2)) > o.InteractRange + WorldObjects.InteractSlack)
-            return [GamePackets.InteractEnvObjReply(key2, 1)];
+        if (position is { } at && !WorldObjects.WithinInteractReach(o, at))
+            return [GamePackets.InteractEnvObjReply(key2, 1), GamePackets.InteractEnvObjAvailableState(key2)];
         var interactTime = o.InteractTime > 0 ? o.InteractTime : o.Carry is not null ? CarryPickupMs : 0;
         if (interactTime > 0)
         {
@@ -300,7 +331,14 @@ public sealed partial class GameSession
         var monolithReplies = objects[index].Monolith ? await MonolithResonateAsync(objects[index], ct) : [];
         replies.AddRange(monolithReplies);
         var monolithQuest = monolithReplies.Count > 0;
-        replies.AddRange(await CreditUseEnvObjQuestAsync(objects[index].Env, ct));
+        var questCreditBefore = questLog?.All.Where(q => q.Status == QuestLog.Incomplete)
+            .Select(q => (q.Code, q.Step, (int[])q.Goals.Clone())).ToList();
+        replies.AddRange(await CreditUseEnvObjQuestAsync(objects[index].Env, index, objects[index], ct));
+        var questCredited = questCreditBefore is not null && questLog is not null && questLog.All.Any(q =>
+        {
+            var before = questCreditBefore.FirstOrDefault(b => b.Code == q.Code);
+            return before.Code is not null && (before.Step != q.Step || !before.Item3.SequenceEqual(q.Goals));
+        });
         var lootTables = Array.Empty<string>();
         if (!monolithQuest)
         {
@@ -309,10 +347,17 @@ public sealed partial class GameSession
             replies.AddRange(lootPackets);
             if (LootTables.TreasureChestConsumes(tables) && granted.Count > 0)
             {
-                usedObjects.Add(index);
+                MarkObjectConsumed(index, objects[index]);
                 shownObjects.Remove(index);
                 replies.Add(GamePackets.EnvObjDespawn(key, 4, 3));
+                await Stored(async () => { await PersistTreasureConsumptionAsync(index, objects[index], ct); return []; });
             }
+        }
+        if (QuestEnvObjectShouldDespawn(objects[index], questCredited))
+        {
+            MarkObjectConsumed(index, objects[index]);
+            shownObjects.Remove(index);
+            replies.Add(GamePackets.EnvObjDespawn(key, 4, 3));
         }
         // A carried-item box comes back after its FinishDuration even when a map event counts it (FierceHornCave BombBox_02).
         var consumed = objects[index].Carry is null && lootTables.Length == 0
@@ -321,7 +366,7 @@ public sealed partial class GameSession
             replies.AddRange(MapEventUsedObject(EventName(objects[index]), now, position));
         if (consumed || destroyed)
         {
-            usedObjects.Add(index);
+            MarkObjectConsumed(index, objects[index]);
             shownObjects.Remove(index);
             replies.Add(GamePackets.EnvObjDespawn(key, 4, 3));
         }
@@ -367,6 +412,13 @@ public sealed partial class GameSession
     List<byte[]> KibeliskSpawns(int mapId, long now)
     {
         var replies = new List<byte[]> { GamePackets.EngravedTeleportArtifacts(engraved) };
+        replies.AddRange(KibeliskEnvObjectSpawns(mapId, now));
+        return replies;
+    }
+
+    List<byte[]> KibeliskEnvObjectSpawns(int mapId, long now)
+    {
+        var replies = new List<byte[]>();
         var placed = Kibelisks.OnMap(mapId);
         for (var i = 0; i < placed.Count; i++)
         {
@@ -375,6 +427,16 @@ public sealed partial class GameSession
         }
         return replies;
     }
+
+    /// <summary>2.0.13 after load: map Kibelisks and quest env objects and trigger actors near the player.</summary>
+    List<byte[]> EnvObjectSpawnsAfterLoadV13(Vector3d at, long now)
+    {
+        if (!ProtocolWireProfile.Uses2013GameWire) return [];
+        var replies = KibeliskEnvObjectSpawns(worldMap, now);
+        replies.AddRange(ObjectVisibility(at, now));
+        return replies;
+    }
+
 
     /// <summary>
     /// Candidate object keys in an InteractEnvObj_RQ. The live client (2026-10-15) sends a 01 byte, then

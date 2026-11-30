@@ -117,6 +117,39 @@ class WorldObjectTests(unittest.TestCase):
         self.assertIn(1200530, [o['env'] for o in data['objects']])
         self.assertIn('Trigger_Q_Clione2', [t['name'] for t in data['triggers']])
 
+    def test_overlap_usage_kept_on_field_maps(self):
+        rows = world_objects.envobj_rows({'Properties': [
+            {'ID': {'Value': 9}, 'Name': 'TouchItem', 'Usage': 'EEnvObjectUsage::Overlap',
+             'InteractTime': 0, 'InteractRange': 0, 'CollisionCylinderRadius': 55, 'Height': 90},
+            {'ID': {'Value': 10}, 'Name': 'Plain', 'Usage': 'EEnvObjectUsage::None'}]})
+        spawn = {'SpawnInfoList': [
+            {'Name': 'OverlapA', 'EnvObjIdList': [{'Value': 9}],
+             'Positions': [{'Location': {'X': 1, 'Y': 2, 'Z': 3}, 'Rotation': {'Yaw': 0}}]},
+            {'Name': 'Plain', 'EnvObjIdList': [{'Value': 10}],
+             'Positions': [{'Location': {'X': 0, 'Y': 0, 'Z': 0}, 'Rotation': {'Yaw': 0}}]}]}
+        placed = world_objects.objects(spawn, rows, wanted=set())
+        self.assertEqual([p['env'] for p in placed], [9])
+        self.assertEqual(placed[0]['usage'], 'Overlap')
+        self.assertEqual(placed[0]['collision_radius'], 55)
+        self.assertEqual(placed[0]['collision_height'], 90)
+
+    def test_map_event_use_env_spawner_name_kept(self):
+        rows = world_objects.envobj_rows({'Properties': [
+            {'ID': {'Value': 77}, 'Name': 'E_L1_FQ_ArtifactBox_01', 'Usage': 'EEnvObjectUsage::Normal',
+             'InteractTime': 2500, 'InteractRange': 100}]})
+        spawn = {'SpawnInfoList': [
+            {'Name': 'SpawnerOnly', 'EnvObjIdList': [{'Value': 77}],
+             'Positions': [{'Location': {'X': 4, 'Y': 5, 'Z': 6}, 'Rotation': {'Yaw': 0}}]}]}
+        placed = world_objects.objects(spawn, rows, wanted=set(), event_names=frozenset({'SpawnerOnly'}))
+        self.assertEqual(placed[0]['env'], 77)
+
+    def test_world_objects_snapshot_counts(self):
+        data = json.loads((ROOT / 'tools/data/world-objects.json').read_text(encoding='utf-8'))
+        maps = data['maps']
+        objects = sum(len(m.get('objects') or []) for m in maps.values())
+        self.assertGreaterEqual(len(maps), 690, 'map count regressed')
+        self.assertGreaterEqual(objects, 20_000, 'object count regressed; runaway keep would be far higher than ~25k')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,0 +1,22 @@
+{
+  "source": "Overlap touch-pickup fixtures when MapData/EnvObjData are absent locally; merged by tools/world_objects.py and WorldObjects at runtime.",
+  "maps": {
+    "101028": [
+      {
+        "env": 1200998,
+        "name": "E_L1_Test_Overlap_Pickup",
+        "unique_key": 424242,
+        "position": [-105548.7, -25192.4, 10198.5],
+        "yaw": 0,
+        "interact_time": 0,
+        "interact_range": 0,
+        "relationship": 7,
+        "usage": "Overlap",
+        "despawn": true,
+        "finish_duration": 0,
+        "collision_radius": 80,
+        "collision_height": 120
+      }
+    ]
+  }
+}

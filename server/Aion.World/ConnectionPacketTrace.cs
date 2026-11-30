@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text;
 
 namespace Aion.World;
@@ -10,8 +11,27 @@ public sealed class ConnectionPacketTrace
     int count;
     int next;
 
+    readonly List<(ushort Opcode, long Ms)> unansweredClient = [];
+
     public void RecordClient(ushort opcode, int length, long nowMs) => Push(false, opcode, length, nowMs);
+
     public void RecordServer(ushort opcode, int length, long nowMs) => Push(true, opcode, length, nowMs);
+
+    /// <summary>Client requests handled with an empty reply list (for disconnect forensics).</summary>
+    public void RecordUnansweredClient(ushort opcode, long nowMs)
+    {
+        unansweredClient.Add((opcode, nowMs));
+        if (unansweredClient.Count > 64) unansweredClient.RemoveRange(0, unansweredClient.Count - 64);
+    }
+
+    public string FormatUnansweredBefore(long disconnectMs, long windowMs = 30_000)
+    {
+        var recent = unansweredClient.Where(u => { var delta = disconnectMs - u.Ms; return delta >= 0 && delta <= windowMs; })
+            .Select(u => u.Opcode).Distinct().ToList();
+        return recent.Count == 0
+            ? "(none in last 30s)"
+            : string.Join(", ", recent.ConvertAll(o => $"0x{o:x4}"));
+    }
 
     void Push(bool outbound, ushort opcode, int length, long nowMs)
     {

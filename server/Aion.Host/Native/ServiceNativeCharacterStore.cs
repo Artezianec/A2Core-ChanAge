@@ -189,6 +189,18 @@ public sealed class ServiceNativeCharacterStore(string token, WorldIdentity iden
         return await game.QuestsAsync(identity.Account, character, ct) ?? [];
     }
 
+    public async Task<IReadOnlyList<QuestEnvironmentUseRecord>> QuestEnvironmentUsesAsync(Guid character, CancellationToken ct)
+    {
+        await ValidateAsync(ct);
+        return await game.QuestEnvironmentUsesAsync(identity.Account, character, ct);
+    }
+
+    public async Task<bool> SaveQuestEnvironmentUseAsync(Guid character, QuestEnvironmentUseRecord use, CancellationToken ct)
+    {
+        await ValidateAsync(ct);
+        return await game.SaveQuestEnvironmentUseAsync(identity.Account, character, use, ct);
+    }
+
     public async Task<QuestRecord> SaveQuestAsync(Guid character, QuestRecord quest, CancellationToken ct)
     {
         await ValidateAsync(ct);

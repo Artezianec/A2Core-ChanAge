@@ -1016,6 +1016,10 @@ public sealed class GameData
     public NpcSkill? NpcSkill(int skillId) =>
         npcs.Skills?.GetValueOrDefault(skillId.ToString(System.Globalization.CultureInfo.InvariantCulture)) is { Effect: > 0 } skill ? skill : PcSummons.Skill(skillId);
 
+    /// <summary>NpcData skill exported with no damage effect (VeilJewel veil loop, etc.).</summary>
+    public bool NpcAppearBuffSkill(int skillId) =>
+        npcs.Skills?.GetValueOrDefault(skillId.ToString(System.Globalization.CultureInfo.InvariantCulture)) is { Effect: 0, Range: <= 0 };
+
     /// <summary>Timed damage rows of an NPC skill (multi-hit); falls back to one row from <see cref="NpcSkill"/>.</summary>
     public IReadOnlyList<NpcSkillHitRow> NpcSkillHits(int skillId)
     {

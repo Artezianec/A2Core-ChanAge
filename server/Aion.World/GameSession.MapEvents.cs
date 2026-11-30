@@ -149,7 +149,9 @@ public sealed partial class GameSession : IMapEventHost
     List<byte[]> DrainMapEvents()
     {
         if (mapEventOut.Count == 0) return [];
-        var taken = mapEventOut.ToList();
+        IEnumerable<byte[]> pending = mapEventOut;
+        if (V213BlockPrematureEnvSpawns) pending = pending.Where(b => b.Length < 2 || (b[0] | b[1] << 8) != 0x3634);
+        var taken = pending.ToList();
         mapEventOut.Clear();
         // The rest of the copy (party members) hears the script too: captions, notes, cutscenes, progress, NPC moves and
         // deaths (filtered to the NPCs each one sees); not this player's own map reloads (PCTeleport).
@@ -608,11 +610,14 @@ public sealed partial class GameSession : IMapEventHost
             mapEventRuns.AddRange(dangling);
             mapEventsMap = worldMap;
             mapEventNow = now;
+            leaves.AddRange(DropMapEventRunsUnlessStartHolds(now));
             EnsureOpenKillSpawnersForRuns();
             LogAllMapEventJoins("dangling", now);
             ReconcileMapEventBombRuns(now, "dangling");
             worldPlayer.Map.DanglingMapEventRuns = null;
-            return [.. leaves, .. mapEventRuns.Select(run => GamePackets.MapEventJoin(run.Id, run.Name, (byte)run.Status, run.StageOrder, run.WireStep, run.Goals, run.StartedMs, run.Variables))];
+            var restored = mapEventRuns.Select(run => GamePackets.MapEventJoin(run.Id, run.Name, (byte)run.Status, run.StageOrder, run.WireStep, run.Goals, run.StartedMs, run.Variables)).ToList();
+            restored.AddRange(JoinNewEligibleMapEvents(now));
+            return [.. leaves, .. restored];
         }
         if (mapEventsMap == worldMap && mapEventRuns.Count > 0)
         {
@@ -638,6 +643,19 @@ public sealed partial class GameSession : IMapEventHost
         if (!RunsMapEvents) return [];
         mapEventNow = now;
         var replies = DropMapEventRunsUnlessStartHolds(now);
+        replies.AddRange(JoinNewEligibleMapEvents(now));
+        replies.AddRange(SyncMapEventEnvInteractFlags());
+        EnsureOpenKillSpawnersForRuns();
+        replies.AddRange(DrainMapEvents());
+        return replies;
+    }
+
+    /// <summary>Starts map events whose quest step is open but no run is active yet (after dangling restore or a new ClearMapEvent on a reused layer copy).</summary>
+    List<byte[]> JoinNewEligibleMapEvents(long now)
+    {
+        if (!RunsMapEvents) return [];
+        mapEventNow = now;
+        var replies = new List<byte[]>();
         foreach (var definition in MapEventData.EventsOn(worldMap))
         {
             if (mapEventRuns.Any(r => r.Name == definition.Name)) continue;
@@ -649,9 +667,6 @@ public sealed partial class GameSession : IMapEventHost
             run.Start(now);
             LogMapEventJoin(run, "fresh", now);
         }
-        replies.AddRange(SyncMapEventEnvInteractFlags());
-        EnsureOpenKillSpawnersForRuns();
-        replies.AddRange(DrainMapEvents());
         return replies;
     }
 
@@ -1043,7 +1058,7 @@ public sealed partial class GameSession : IMapEventHost
                         mapEventOut.Add(GamePackets.InteractEnvObjCanInteract(key, true));
                     else if (InstanceMap || position is { } at && obj.At.DistanceSquared(at) <= WorldObjects.VisibleRange * WorldObjects.VisibleRange)
                     {
-                        if (shownObjects.Add(index)) PushEnvObjSpawn(index, obj, mapEventNow);
+                        if (!V213BlockPrematureEnvSpawns && shownObjects.Add(index)) PushEnvObjSpawn(index, obj, mapEventNow);
                         else mapEventOut.Add(GamePackets.InteractEnvObjCanInteract(key, true));
                     }
                 }
@@ -1372,7 +1387,8 @@ public sealed partial class GameSession : IMapEventHost
             removedObjects.Remove(index);
             copy?.Festival?.Taken.Remove(index);   // a festival spawner started again gives its points again
             if (position is { } at && o.At.DistanceSquared(at) <= WorldObjects.VisibleRange * WorldObjects.VisibleRange
-                && copy?.Festival?.Rejected.Contains(index) != true && shownObjects.Add(index))
+                && copy?.Festival?.Rejected.Contains(index) != true
+                && !V213BlockPrematureEnvSpawns && shownObjects.Add(index))
                 PushEnvObjSpawn(index, o, mapEventNow);
         }
     }

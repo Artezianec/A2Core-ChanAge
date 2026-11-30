@@ -386,7 +386,11 @@ public sealed class LaunchPairing
         var normalized = Normalize(from).ToString();
         yield return normalized;
         if (normalized is "127.0.0.1" or "::1")
+        {
+            if (publicAddress is not null)
+                yield return publicAddress;
             yield break;
+        }
         // Single-host dev: launcher registers from the LAN URL while the game login socket is often loopback.
         yield return "127.0.0.1";
         if (publicAddress is not null && publicAddress != normalized)
@@ -401,7 +405,11 @@ public sealed class LaunchPairing
         {
             var state = Load();
             Prune(state);
-            foreach (var key in keys) state.Pending[key] = new Entry(authorization, expires);
+            foreach (var key in keys)
+            {
+                state.Pending[key] = new Entry(authorization, expires);
+                state.Taken.Remove(key);
+            }
             Save(state);
         }
         log?.LogInformation("Launch pairing registered keys [{Keys}] authorization shape {Shape}", string.Join(", ", keys),
@@ -418,18 +426,28 @@ public sealed class LaunchPairing
             Prune(state);
             string? result = null;
             string? matchedKey = null;
+            Entry? pending = null;
             foreach (var key in keys)
             {
-                if (state.Pending.Remove(key, out var launch))
+                if (state.Pending.TryGetValue(key, out var launch))
                 {
-                    var takenUntil = clock.GetUtcNow() + Remembered;
-                    foreach (var alias in keys) state.Taken[alias] = new Entry(launch.Authorization, takenUntil);
-                    result = launch.Authorization;
+                    pending = launch;
                     matchedKey = key;
                     break;
                 }
-                if (state.Taken.TryGetValue(key, out var last))
+            }
+            if (pending is not null)
+            {
+                foreach (var key in keys) state.Pending.Remove(key);
+                var takenUntil = clock.GetUtcNow() + Remembered;
+                foreach (var alias in keys) state.Taken[alias] = new Entry(pending.Authorization, takenUntil);
+                result = pending.Authorization;
+            }
+            else
+            {
+                foreach (var key in keys)
                 {
+                    if (!state.Taken.TryGetValue(key, out var last)) continue;
                     result = last.Authorization;
                     matchedKey = key;
                     break;
