@@ -143,13 +143,21 @@ partial class GameSession
             ("reason", reason));
     }
 
+    internal static bool HasHoldChargeStagesForTests(SkillDefinition definition) => HasHoldChargeStages(definition);
+
     /// <summary>Hold-to-charge skills (Deadshot): several damage rows on one timed shot, instant cast in data.</summary>
     static bool HasHoldChargeStages(SkillDefinition definition)
     {
         if (SkillCooldown.IsBasicAutoAttack(definition) || definition.CastingMs > 0 || definition.Damage.Length < 2)
             return false;
+        // Exported charge levels (SkillCharging*.dat) decide on their own.
+        if (definition.HoldCharge is { Levels: { Length: >= 2 } }) return true;
         var timed = SkillTiming.TimedRows(definition);
-        return timed[^1] == timed[0];
+        if (timed[^1] != timed[0]) return false;
+        // Several hits on one shot (Debilitating Mark: equal ratios per hit) are not charge stages; Deadshot's rows escalate.
+        var first = definition.Damage[0].Ratio.FirstOrDefault();
+        var last = definition.Damage[^1].Ratio.FirstOrDefault();
+        return first is { } low && last is { } high && high > low;
     }
 
     bool UsesHoldChargeFlow(SkillDefinition definition, int skillId) =>
