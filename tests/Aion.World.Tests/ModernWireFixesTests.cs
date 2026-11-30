@@ -438,4 +438,37 @@ public sealed class ModernWireFixesTests
         Assert.Equal(4, debuffAoe!.Max);
         Assert.NotEmpty(debuffAoe.TargetDebuffRows);
     }
+
+    [Fact]
+    public async Task Genus_insight_roll_scales_cost_per_slot_and_grants_analyze_exp_to_level_up()
+    {
+        var store = new FakeCharacterStore(Guid.NewGuid());
+        store.Crystals[2] = 100;   // Intellect crystals
+        store.Items.Add(FakeCharacterStore.BagItem(GameSession.KinaItemId, 50_000, 0));
+        var session = await GameSessionTestHelpers.EnterWorldAsync(store, Now, level: 45);
+
+        // Lv1 board starts with 1 open slot and 0/500 EXP; 5 rolls of 1 slot = +500 EXP -> Lv2 (opens slot 2).
+        List<byte[]> last = [];
+        for (var i = 0; i < 5; i++)
+        {
+            var rq = new PacketWriter().U16(RidePackets.BoardRollRq).U8(2).U8(1).Varint(0).Bool(false).ToArray();
+            last = await session.HandleAsync(rq, Now + 100 + i);
+            Assert.Contains(last, p => Op(p) == RidePackets.BoardRollRs && BitConverter.ToUInt16(p, 2) == 0);
+        }
+
+        var board = session.Boards[2];
+        Assert.Equal(2, board.Level);
+        Assert.Equal(0, board.Exp);
+        Assert.Equal(2, board.Panels[1].Count);
+        Assert.Contains(last, p => Op(p) == RidePackets.BoardInfoNt);
+        Assert.Equal(80, store.Crystals[2]);   // 5 rolls * 1 slot * 4 crystals = 20 spent
+
+        // Next roll on Lv2 has 2 unlocked slots: costs 2 * 4 = 8 crystals and grants +200 EXP.
+        var lv2Rq = new PacketWriter().U16(RidePackets.BoardRollRq).U8(2).U8(1).Varint(0).Bool(false).ToArray();
+        var lv2Replies = await session.HandleAsync(lv2Rq, Now + 200);
+        Assert.Contains(lv2Replies, p => Op(p) == RidePackets.BoardRollRs && BitConverter.ToUInt16(p, 2) == 0);
+        Assert.Equal(2, session.Boards[2].Level);
+        Assert.Equal(200, session.Boards[2].Exp);
+        Assert.Equal(72, store.Crystals[2]);   // 80 - 8 = 72
+    }
 }
