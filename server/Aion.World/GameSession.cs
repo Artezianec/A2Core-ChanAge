@@ -75,6 +75,10 @@ public sealed record GameSessionOptions
     /// packet so Lime <c>loginWithToken</c> sees the character once the client opens chat (after 0xe258).
     /// </summary>
     public Action? SyncWorldPresence { get; init; }
+    /// <summary>Per-connection outbound queue limit in packets (shared world); 0 or less: <see cref="WorldPlayer.DefaultMaxOutboxPackets"/>.</summary>
+    public int MaxOutboxPackets { get; init; } = WorldPlayer.DefaultMaxOutboxPackets;
+    /// <summary>Per-connection outbound queue limit in bytes (shared world); 0 or less: <see cref="WorldPlayer.DefaultMaxOutboxBytes"/>.</summary>
+    public long MaxOutboxBytes { get; init; } = WorldPlayer.DefaultMaxOutboxBytes;
 }
 
 /// <summary>
@@ -2996,7 +3000,12 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     void EnterSharedWorld(int mapId, Vector3d at)
     {
         if (options.World is not { } world) return;
-        worldPlayer ??= new WorldPlayer(this, playerKey) { Appear = OtherAppearance };
+        worldPlayer ??= new WorldPlayer(this, playerKey)
+        {
+            Appear = OtherAppearance,
+            MaxOutboxPackets = options.MaxOutboxPackets,
+            MaxOutboxBytes = options.MaxOutboxBytes,
+        };
         worldPlayer.Position = at;
         worldPlayer.Hidden = invisible;
         worldPlayer.CharacterId = CharacterId;

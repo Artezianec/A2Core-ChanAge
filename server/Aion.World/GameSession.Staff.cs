@@ -17,8 +17,13 @@ public sealed partial class GameSession
     /// <summary>Set when staff kicked this player: the connection closes after sending what is pending.</summary>
     public string? CloseReason { get; private set; }
 
-    /// <summary>Marks the connection for disconnect when its bounded outbound queue overflows.</summary>
-    internal void MarkOutboxOverflow() => CloseReason ??= "outbox_overflow";
+    /// <summary>Marks the connection for disconnect when its bounded outbound queue overflows; the context goes to the connection log.</summary>
+    internal void MarkOutboxOverflow(string context)
+    {
+        if (CloseReason is not null) return;
+        CloseReason = "outbox_overflow";
+        ConnectionLog?.Invoke($"outbox overflow: {context}");
+    }
 
     /// <summary>
     /// A notice in the middle of the screen (MessageType NormalNotice: HudType SpecialNotice, ~10 s). Client handler

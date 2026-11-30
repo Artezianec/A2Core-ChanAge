@@ -139,39 +139,78 @@ public sealed class WorldPlayer(GameSession session, int key)
         return false;
     }
 
+    /// <summary>Defaults of <see cref="MaxOutboxPackets"/> and <see cref="MaxOutboxBytes"/>; a limit of 0 or less falls back to them.</summary>
     public const int DefaultMaxOutboxPackets = 2048;
     public const long DefaultMaxOutboxBytes = 4L * 1024 * 1024;
 
     int queuedPackets;
     long queuedBytes;
     int outboxOverflowed;
+    int droppedOutboxPackets;
+    int maxOutboxPackets = DefaultMaxOutboxPackets;
+    long maxOutboxBytes = DefaultMaxOutboxBytes;
 
-    public int MaxOutboxPackets { get; set; } = DefaultMaxOutboxPackets;
-    public long MaxOutboxBytes { get; set; } = DefaultMaxOutboxBytes;
+    /// <summary>Queue limit in packets; 0 or less keeps <see cref="DefaultMaxOutboxPackets"/>.</summary>
+    public int MaxOutboxPackets { get => maxOutboxPackets; set => maxOutboxPackets = value > 0 ? value : DefaultMaxOutboxPackets; }
+    /// <summary>Queue limit in bytes; 0 or less keeps <see cref="DefaultMaxOutboxBytes"/>.</summary>
+    public long MaxOutboxBytes { get => maxOutboxBytes; set => maxOutboxBytes = value > 0 ? value : DefaultMaxOutboxBytes; }
+    /// <summary>
+    /// Packets queued now. Counters are reserved atomically before <c>Outbox.Enqueue</c>, so they are an exact upper bound for cap enforcement.
+    /// </summary>
     public int QueuedPackets => Volatile.Read(ref queuedPackets);
+    /// <summary>Bytes queued now. Reserved atomically before <c>Outbox.Enqueue</c>, so they are an exact upper bound for the byte cap.</summary>
     public long QueuedBytes => Volatile.Read(ref queuedBytes);
     public bool OutboxOverflowed => Volatile.Read(ref outboxOverflowed) != 0;
+    /// <summary>Movement relays shed under queue pressure instead of queued (see <see cref="TryEnqueueOutbox"/>).</summary>
+    public int DroppedOutboxPackets => Volatile.Read(ref droppedOutboxPackets);
     public ConcurrentQueue<byte[]> Outbox { get; } = new();
 
-    bool TryEnqueueOutbox(byte[] packet)
+    enum OutboxResult { Queued, Shed, Overflowed }
+
+    /// <summary>
+    /// Position relays (0x371b/0x371c/0x371d, player and NPC moves): a later snapshot or delta carries the position again,
+    /// so one of them can be dropped under pressure. Stop, appear and disappear packets are never shed.
+    /// </summary>
+    static bool IsShedMovement(byte[] packet) => packet.Length >= 2 && (packet[0] | packet[1] << 8) is 0x371b or 0x371c or 0x371d;
+
+    /// <summary>
+    /// Past 75% of a limit, movement relays are shed; past the hard limit too. A non-droppable packet past the hard limit
+    /// marks the connection for overflow (once, with the context logged); the queue is never closed for shed movement.
+    /// </summary>
+    OutboxResult TryEnqueueOutbox(byte[] packet)
     {
-        if (Volatile.Read(ref outboxOverflowed) != 0) return false;
+        if (Volatile.Read(ref outboxOverflowed) != 0) return OutboxResult.Overflowed;
+        var limitPackets = maxOutboxPackets;
+        var limitBytes = maxOutboxBytes;
         var nextPackets = Interlocked.Increment(ref queuedPackets);
         var nextBytes = Interlocked.Add(ref queuedBytes, packet.Length);
-        if (nextPackets > MaxOutboxPackets || nextBytes > MaxOutboxBytes)
+        var overHard = nextPackets > limitPackets || nextBytes > limitBytes;
+        var overSoft = nextPackets > limitPackets * 3 / 4 || nextBytes > limitBytes * 3 / 4;
+        if ((overHard || overSoft) && IsShedMovement(packet))
+        {
+            Interlocked.Decrement(ref queuedPackets);
+            Interlocked.Add(ref queuedBytes, -packet.Length);
+            Interlocked.Increment(ref droppedOutboxPackets);
+            return OutboxResult.Shed;
+        }
+        if (overHard)
         {
             Interlocked.Decrement(ref queuedPackets);
             Interlocked.Add(ref queuedBytes, -packet.Length);
             if (Interlocked.Exchange(ref outboxOverflowed, 1) == 0)
             {
-                Session.MarkOutboxOverflow();
+                Session.MarkOutboxOverflow(OverflowContext(packet, limitPackets, limitBytes));
                 Session.WakeOutbox();
             }
-            return false;
+            return OutboxResult.Overflowed;
         }
         Outbox.Enqueue(packet);
-        return true;
+        return OutboxResult.Queued;
     }
+
+    string OverflowContext(byte[] packet, int limitPackets, long limitBytes) =>
+        $"player={Key} name={Name} queued_packets={QueuedPackets}/{limitPackets} queued_bytes={QueuedBytes}/{limitBytes} " +
+        $"dropped_movement={DroppedOutboxPackets} opcode=0x{(packet.Length >= 2 ? packet[0] | packet[1] << 8 : 0):X4}";
 
     public bool TryDequeueOutbox(out byte[]? packet)
     {
@@ -184,17 +223,19 @@ public sealed class WorldPlayer(GameSession session, int key)
     public void ClearOutbox()
     {
         while (TryDequeueOutbox(out _)) { }
+        Volatile.Write(ref outboxOverflowed, 0);
     }
 
     /// <summary>Queues messages for this player and wakes its connection, so they go out now rather than at its next 50 ms tick.</summary>
-    public void Send(byte[] packet) { if (TryEnqueueOutbox(packet)) Session.WakeOutbox(); }
+    public void Send(byte[] packet) { if (TryEnqueueOutbox(packet) == OutboxResult.Queued) Session.WakeOutbox(); }
     public void Send(IEnumerable<byte[]> packets)
     {
         var any = false;
         foreach (var p in packets)
         {
-            if (TryEnqueueOutbox(p)) any = true;
-            else break;
+            var result = TryEnqueueOutbox(p);
+            if (result == OutboxResult.Queued) any = true;
+            else if (result == OutboxResult.Overflowed) break;
         }
         if (any) Session.WakeOutbox();
     }
@@ -294,6 +335,11 @@ public sealed partial class MapInstance(int mapId, Dictionary<int, Target> targe
     /// (<paramref name="refresh"/>: resend its appearance to those who already see it).
     /// Queries only the 3x3 spatial grid neighborhood plus currently-linked players (to emit disappear on teleports).
     /// </summary>
+    /// <remarks>
+    /// Callers must hold <see cref="SharedWorld.Lock"/> (<see cref="WorldLock"/>) exclusively, or hold it shared together with
+    /// this map's <see cref="Lock"/> exclusively, as <see cref="WorldTurn.EnterMapAsync"/> does. The spatial grid, the scratch
+    /// lists and the <c>Seeing</c>/<c>SeenBy</c> sets are not safe for two calls on the same map at once.
+    /// </remarks>
     public void UpdateVisibility(WorldPlayer player, bool refresh = false)
     {
         UpdateSpatialCell(player);

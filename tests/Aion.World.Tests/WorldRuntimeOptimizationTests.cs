@@ -187,4 +187,194 @@ public sealed class WorldRuntimeOptimizationTests
         Assert.Equal(1, player.QueuedPackets);
         Assert.Equal(20, player.QueuedBytes);
     }
+
+    static byte[] MovePacket(ushort opcode, int size = 16)
+    {
+        var body = new byte[size];
+        body[0] = (byte)opcode;
+        body[1] = (byte)(opcode >> 8);
+        return body;
+    }
+
+    [Fact]
+    public void Outbox_sheds_movement_under_pressure_without_overflow_or_disconnect()
+    {
+        var session = MakeSession();
+        var player = MakePlayer(session, 100_020, Vector3d.Zero);
+        player.MaxOutboxPackets = 8;
+        player.MaxOutboxBytes = 1_000_000;
+
+        for (var i = 0; i < 6; i++) player.Send(MovePacket(0x3720));   // 6 > 75% of 8: moves shed from here on
+        Assert.Equal(6, player.QueuedPackets);
+
+        player.Send(MovePacket(0x371d));
+        player.Send(MovePacket(0x371c));
+        Assert.Equal(6, player.QueuedPackets);
+        Assert.Equal(2, player.DroppedOutboxPackets);
+        Assert.False(player.OutboxOverflowed);
+        Assert.Null(session.CloseReason);
+    }
+
+    [Fact]
+    public void Outbox_keeps_stop_and_disappear_packets_under_pressure()
+    {
+        var session = MakeSession();
+        var player = MakePlayer(session, 100_021, Vector3d.Zero);
+        player.MaxOutboxPackets = 8;
+        player.MaxOutboxBytes = 1_000_000;
+
+        for (var i = 0; i < 6; i++) player.Send(MovePacket(0x3720));
+        player.Send(MovePacket(0x371a));     // MoveStop is not a shed movement packet
+        player.Send(MovePacket(0x3647));     // CharDisappear
+        Assert.Equal(8, player.QueuedPackets);
+        Assert.Equal(0, player.DroppedOutboxPackets);
+        Assert.False(player.OutboxOverflowed);
+    }
+
+    [Fact]
+    public void Outbox_overflows_on_non_droppable_packets_past_the_hard_cap_and_logs_context()
+    {
+        var session = MakeSession();
+        var logged = new List<string>();
+        session.ConnectionLog = logged.Add;
+        var player = MakePlayer(session, 100_022, Vector3d.Zero);
+        player.Name = "Overflow";
+        player.MaxOutboxPackets = 4;
+        player.MaxOutboxBytes = 1_000_000;
+
+        for (var i = 0; i < 4; i++) player.Send(MovePacket(0x3647));
+        player.Send(MovePacket(0x3720));     // a non-movement overflow of the hard cap: 4 queued, 5th refused
+        player.Send(MovePacket(0x3647));
+
+        Assert.True(player.OutboxOverflowed);
+        Assert.Equal("outbox_overflow", session.CloseReason);
+        Assert.Equal(4, player.QueuedPackets);
+        var line = Assert.Single(logged);
+        Assert.Contains("player=100022", line);
+        Assert.Contains("name=Overflow", line);
+        Assert.Contains("queued_packets=4/4", line);
+        Assert.Contains("dropped_movement=0", line);
+        Assert.Contains("opcode=0x3720", line);
+    }
+
+    [Fact]
+    public void Outbox_clears_overflow_flag_on_clear_outbox()
+    {
+        var session = MakeSession();
+        var player = MakePlayer(session, 100_023, Vector3d.Zero);
+        player.MaxOutboxPackets = 1;
+        player.MaxOutboxBytes = 1_000_000;
+
+        player.Send(MovePacket(0x3647));
+        player.Send(MovePacket(0x3647));
+        Assert.True(player.OutboxOverflowed);
+
+        player.ClearOutbox();
+        Assert.False(player.OutboxOverflowed);
+        Assert.Equal(0, player.QueuedPackets);
+    }
+
+    [Fact]
+    public void Outbox_limits_from_game_session_options_default_and_propagate()
+    {
+        Assert.Equal(WorldPlayer.DefaultMaxOutboxPackets, new GameSessionOptions().MaxOutboxPackets);
+        Assert.Equal(WorldPlayer.DefaultMaxOutboxBytes, new GameSessionOptions().MaxOutboxBytes);
+
+        var options = new GameSessionOptions { MaxOutboxPackets = 7, MaxOutboxBytes = 9_000 };
+        Assert.Equal(7, options.MaxOutboxPackets);
+        Assert.Equal(9_000, options.MaxOutboxBytes);
+    }
+
+    [Fact]
+    public void Outbox_limits_of_zero_or_less_fall_back_to_defaults()
+    {
+        var session = MakeSession();
+        var player = MakePlayer(session, 100_024, Vector3d.Zero);
+        player.MaxOutboxPackets = 0;
+        player.MaxOutboxBytes = -1;
+        Assert.Equal(WorldPlayer.DefaultMaxOutboxPackets, player.MaxOutboxPackets);
+        Assert.Equal(WorldPlayer.DefaultMaxOutboxBytes, player.MaxOutboxBytes);
+    }
+
+    [Fact]
+    public async Task UpdateVisibility_stays_consistent_under_concurrent_turns_on_one_map()
+    {
+        var world = new SharedWorld(GameData.Embedded);
+        var map = world.Map(1000);
+        const int playerCount = 12;
+        var players = new List<WorldPlayer>();
+        for (var i = 0; i < playerCount; i++)
+        {
+            var s = MakeSession();
+            var p = MakePlayer(s, 100_100 + i, new Vector3d(i * 1500, (i % 3) * 1500, 0));
+            p.MaxOutboxPackets = 1_000_000;
+            players.Add(p);
+        }
+
+        var errors = new List<Exception>();
+        var tasks = new List<Task>();
+        var ct = CancellationToken.None;
+        for (var worker = 0; worker < 4; worker++)
+        {
+            var mine = players.Where((_, idx) => idx % 4 == worker).ToList();
+            var seed = worker;
+            tasks.Add(Task.Run(async () =>
+            {
+                var turn = new WorldTurn(world);
+                var rnd = new Random(seed);
+                try
+                {
+                    for (var iter = 0; iter < 200; iter++)
+                    {
+                        await turn.EnterMapAsync(map, ct);
+                        try
+                        {
+                            var p = mine[rnd.Next(mine.Count)];
+                            p.Position = new Vector3d(rnd.Next(0, 20_000), rnd.Next(0, 6_000), 0);
+                            map.UpdateVisibility(p, refresh: iter % 5 == 0);
+                        }
+                        finally { turn.Exit(); }
+                    }
+                }
+                catch (Exception error) { lock (errors) errors.Add(error); }
+            }));
+        }
+
+        tasks.Add(Task.Run(async () =>
+        {
+            var turn = new WorldTurn(world);
+            try
+            {
+                for (var iter = 0; iter < 20; iter++)
+                {
+                    await turn.EnterWorldAsync(ct);
+                    try
+                    {
+                        foreach (var p in players) map.UpdateVisibility(p);
+                    }
+                    finally { turn.Exit(); }
+                }
+            }
+            catch (Exception error) { lock (errors) errors.Add(error); }
+        }));
+
+        await Task.WhenAll(tasks);
+        Assert.Empty(errors);
+
+        foreach (var p in players)
+        {
+            map.UpdateVisibility(p);
+        }
+
+        foreach (var viewer in players)
+        {
+            foreach (var seenKey in viewer.Seeing)
+            {
+                var seen = players.Single(x => x.Key == seenKey);
+                Assert.Contains(viewer, seen.SeenBy);
+            }
+            foreach (var seer in viewer.SeenBy)
+                Assert.Contains(viewer.Key, seer.Seeing);
+        }
+    }
 }

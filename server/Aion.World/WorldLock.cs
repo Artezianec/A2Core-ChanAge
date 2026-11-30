@@ -39,6 +39,9 @@ public sealed class WorldLock
         await turnstile.WaitAsync(ct);
         try
         {
+            // The first reader waits for the room (an active writer) with the turnstile still held: later readers queue
+            // behind it, so a waiting writer is not starved. Not cancellable: once readers is incremented, the wait has to
+            // finish, or the count would be unbalanced and the room never released.
             if (Interlocked.Increment(ref readers) == 1)
                 await roomEmpty.WaitAsync(CancellationToken.None);
         }
