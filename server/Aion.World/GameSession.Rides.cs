@@ -203,6 +203,13 @@ public sealed partial class GameSession
     static bool AutoUsed(ItemUse use) => use is { AutoUse: true, Effect: "GetVehicle" or "GetVehicleSoul" or "GetVehicleSoulCrystal" or "GetWing" or "GetTitle"
         or "GetSkin" or "GetSkinSet" or "GetSocialAction" or "AscensionGrade" or "GetStigmaShard" } or { Effect: "GetDaevanionPoint" };
 
+    /// <summary>Pet soul / soul-crystal loot drops that official 2.0.13 routes through EItemContainerType::kAutoUseItem (4) instead of kInventory (0).</summary>
+    static bool IsSoulAutoUse(int templateId) =>
+        Boxes.Use(templateId) is { AutoUse: true, Effect: "GetVehicleSoul" or "GetVehicleSoulCrystal" };
+
+    const byte AutoUseContainer = 4;       // EItemContainerType::kAutoUseItem (OBSERVED 2.0.13 #1131/#1150)
+    const byte DecreaseAutoUseItem = 38;   // 0x26 EDecreaseReason::kAutoUseItem (OBSERVED 2.0.13 #1150)
+
     /// <summary>Pet souls and Daevanion crystals apply on acquire (Item.dat AutoUseWhenAcquire; morph crystals drip points).</summary>
     async Task<List<byte[]>> AutoUseAcquiredItemsAsync(IEnumerable<int> templateIds, long now, CancellationToken ct, bool deferAutoUseTitles = false)
     {
@@ -428,27 +435,41 @@ public sealed partial class GameSession
         return replies;
     }
 
-    /// <summary>A soul item [ride, count]: soul points for the ride, owned or not (0x900d).</summary>
-    async Task<List<byte[]>?> UseSoulItemAsync(INativeCharacterStore store, Guid character, ItemState row, ItemUse use, bool reply, CancellationToken ct, int useCount = 1)
+    /// <summary>A soul item [ride, count]: soul points for the ride (0x900d), or soul crystals (0x9011 reason Item) once the ride is at max level (OBSERVED 2.0.13 #1146/#1788).</summary>
+    async Task<List<byte[]>?> UseSoulItemAsync(INativeCharacterStore store, Guid character, ItemState row, ItemUse use, bool reply, CancellationToken ct, int useCount = 1, bool emitInventory = true)
     {
         if (use.Values is not [var value, var amount, ..] || !int.TryParse(value, out var rideId) || !int.TryParse(amount, out var souls) || souls < 1
-            || Boxes.Ride(rideId) is null) return null;
+            || Boxes.Ride(rideId) is not { } rideInfo) return null;
         useCount = (int)Math.Clamp((long)useCount, 1L, Math.Min(row.Quantity, int.MaxValue));
         var totalSouls = souls * useCount;
+        var suppressUsedNotice = !reply && WireContext.Current == WireVersion.V213;
+        // Official 2.0.13 (#438 + #1146/#1788): when the ride is already owned at max level (cost 0), soul items convert directly into Soul Crystals (0x9011 reason Item) for Genus Insight.
+        if (rides.TryGetValue(rideId, out var existing) && existing.Owned && Boxes.RideLevelCost(existing.Level) == 0 && rideInfo.Crystal > 0)
+        {
+            int? totalCrystals = null;
+            await Stored(async () => (totalCrystals = await store.AddRideCrystalsAsync(character, row.InstanceId, row.Revision, rideInfo.Crystal, totalSouls, ct, consumeItems: useCount)) is null ? [] : [[]]);
+            if (totalCrystals is not { } nowCrystals) return null;
+            if (useCount > 1) usedCountApplied = true;
+            crystals[rideInfo.Crystal] = nowCrystals;
+            var crystalReplies = suppressUsedNotice ? new List<byte[]>() : Used(row, reply);
+            crystalReplies.Add(RidePackets.CrystalsGained(new Dictionary<int, int> { [rideInfo.Crystal] = totalSouls }, RidePackets.ItemReason));
+            if (emitInventory) crystalReplies.AddRange(await InventoryChangesAsync(ct, IncreaseItemUse, DecreaseItemUse));
+            return crystalReplies;
+        }
         RideRecord? ride = null;
         await Stored(async () => (ride = await store.AddRideSoulsAsync(character, row.InstanceId, row.Revision, rideId, totalSouls, ct, consumeItems: useCount)) is null ? [] : [[]]);
         if (ride is null) return null;
         if (useCount > 1) usedCountApplied = true;
         Remember(ride);
-        var replies = Used(row, reply);
+        var replies = suppressUsedNotice ? new List<byte[]>() : Used(row, reply);
         replies.Add(RidePackets.SoulPoints([(rideId, totalSouls)]));
         replies.AddRange(await TryAutoAcquireRideRepliesAsync(rideId, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ct));
-        replies.AddRange(await InventoryChangesAsync(ct, IncreaseItemUse, DecreaseItemUse));
+        if (emitInventory) replies.AddRange(await InventoryChangesAsync(ct, IncreaseItemUse, DecreaseItemUse));
         return replies;
     }
 
     /// <summary>A crystal item [ESoulCrystalType name, count]: crystals of that type (0x9011 reason Item).</summary>
-    async Task<List<byte[]>?> UseCrystalItemAsync(INativeCharacterStore store, Guid character, ItemState row, ItemUse use, bool reply, CancellationToken ct, int useCount = 1)
+    async Task<List<byte[]>?> UseCrystalItemAsync(INativeCharacterStore store, Guid character, ItemState row, ItemUse use, bool reply, CancellationToken ct, int useCount = 1, bool emitInventory = true)
     {
         if (use.Values is not [var name, var amount, ..] || !CrystalTypes.TryGetValue(name, out var type) || !int.TryParse(amount, out var perItem) || perItem < 1) return null;
         useCount = (int)Math.Clamp((long)useCount, 1L, Math.Min(row.Quantity, int.MaxValue));
@@ -458,8 +479,51 @@ public sealed partial class GameSession
         if (total is not { } now) return null;
         if (useCount > 1) usedCountApplied = true;
         crystals[type] = now;
-        return [.. Used(row, reply), RidePackets.CrystalsGained(new Dictionary<int, int> { [type] = grant }, RidePackets.ItemReason),
-            .. await InventoryChangesAsync(ct, IncreaseItemUse, DecreaseItemUse)];
+        var suppressUsedNotice = !reply && WireContext.Current == WireVersion.V213;
+        var replies = suppressUsedNotice ? new List<byte[]>() : Used(row, reply);
+        replies.Add(RidePackets.CrystalsGained(new Dictionary<int, int> { [type] = grant }, RidePackets.ItemReason));
+        if (emitInventory) replies.AddRange(await InventoryChangesAsync(ct, IncreaseItemUse, DecreaseItemUse));
+        return replies;
+    }
+
+    /// <summary>
+    /// Official 2.0.13 (#1131-#1150, #1586-#1604, #1772-#1795) auto-use soul loot consumption:
+    /// consumes the granted soul stacks directly without emitting kInventory 0x561b or 0x5616 ItemUsed_NT,
+    /// returning 0x900d / 0x9011 and the final kAutoUseItem Remove 0x561b (DecreaseReason = kAutoUseItem = 38).
+    /// </summary>
+    async Task<List<byte[]>> AutoUseSoulDropsV213Async(IReadOnlyList<(long AutoKey, int ItemId, long Count)> soulItems, long now, CancellationToken ct)
+    {
+        if (Store is not { } store || CharacterId is not { } character || soulItems.Count == 0) return [];
+        var replies = new List<byte[]>();
+        foreach (var tid in soulItems.Select(s => s.ItemId).Distinct())
+        {
+            if (Boxes.Use(tid) is not { } use) continue;
+            foreach (var key in storedItems.Where(s => s.Value.TemplateId == tid && s.Value.Location == "bag").Select(s => s.Key).ToList())
+            {
+                if (!storedItems.TryGetValue(key, out var row)) continue;
+                var count = (int)Math.Clamp(row.Quantity, 1, int.MaxValue);
+                List<byte[]>? applied = use.Effect switch
+                {
+                    "GetVehicleSoul" => await UseSoulItemAsync(store, character, row, use, reply: false, ct, useCount: count, emitInventory: false),
+                    "GetVehicleSoulCrystal" => await UseCrystalItemAsync(store, character, row, use, reply: false, ct, useCount: count, emitInventory: false),
+                    _ => null,
+                };
+                if (applied is not null)
+                {
+                    replies.AddRange(applied);
+                    replies.AddRange(AchieveItemUse(tid, use.Effect));
+                }
+            }
+        }
+        // Refresh cached inventory silently so consumed soul stacks are dropped from storedItems/inventory without emitting a kInventory 0x561b.
+        var refreshed = await LoadInventoryAsync(store, character, ct);
+        Remember(refreshed);
+        foreach (var (autoKey, itemId, _) in soulItems)
+        {
+            var removed = new InventoryItem(autoKey, itemId, 0, AutoUseContainer, 0);
+            replies.Add(GamePackets.ItemModificationList([new ItemModification(2, removed, Decrease: DecreaseAutoUseItem)]));
+        }
+        return replies;
     }
 
     /// <summary>

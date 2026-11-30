@@ -382,4 +382,60 @@ public sealed class ModernWireFixesTests
         }
         finally { WireContext.Current = previous; }
     }
+
+    [Fact]
+    public async Task V213_soul_drop_routes_through_auto_use_container_and_converts_max_ride_to_crystals()
+    {
+        // 534660113 = GetVehicleSoul for ride 1209 (crystal type 3), matching official 2.0.13 ingame-1 #1131-#1150.
+        const int soulItemId = 534_660_113;
+        const int rideId = 1209;
+        var store = new FakeCharacterStore(Guid.NewGuid());
+        store.RideRows.Add(new RideRecord(rideId, 3, 0, Owned: true));
+        var session = await GameSessionTestHelpers.EnterWorldAsync(store, Now, level: 45);
+        var pos = session.Position!.Value;
+        const long dropUid = 99_001L;
+        session.RegisterGroundDrop(new GameSession.GroundDrop(33026, dropUid, soulItemId, 1, pos, pos, Now + 60_000));
+
+        var previous = Pin(WireVersion.V213);
+        try
+        {
+            var lootRq = new PacketWriter().U16(LootPackets.LootRq).Varint(1).U64(dropUid).U8(1).ToArray();
+            var replies = await session.HandleAsync(lootRq, Now + 100);
+
+            var modIdx = replies.FindIndex(p => Op(p) == 0x561B);
+            var lootRsIdx = replies.FindIndex(p => Op(p) == LootPackets.LootRs);
+            var dropRmIdx = replies.FindIndex(p => Op(p) == LootPackets.DropRemoveNt);
+            var crystalIdx = replies.FindIndex(p => Op(p) == 0x9011);
+            var lastModIdx = replies.FindLastIndex(p => Op(p) == 0x561B);
+
+            Assert.True(modIdx >= 0 && modIdx < lootRsIdx, "Add 0x561B (kAutoUseItem) must precede 0x5621");
+            Assert.True(lootRsIdx < dropRmIdx && dropRmIdx < crystalIdx && crystalIdx < lastModIdx);
+            Assert.DoesNotContain(replies, p => Op(p) == 0x5616);
+            Assert.DoesNotContain(replies, p => Op(p) == 0x900D);
+
+            // Verify Add 0x561B uses Container=4 (kAutoUseItem) and Increase=5 (kDropItemGet), Remove uses Container=4 and Decrease=38 (kAutoUseItem).
+            var addPkt = replies[modIdx];
+            var remPkt = replies[lastModIdx];
+            Assert.Equal(0, addPkt[3]);   // EItemModificationType::Add
+            Assert.Equal(4, addPkt[25]);  // EItemContainerType::kAutoUseItem
+            Assert.Equal(5, addPkt[^3]);  // EIncreaseReason::kDropItemGet
+            Assert.Equal(2, remPkt[3]);   // EItemModificationType::Remove
+            Assert.Equal(4, remPkt[25]);  // EItemContainerType::kAutoUseItem
+            Assert.Equal(38, remPkt[^2]); // EDecreaseReason::kAutoUseItem (0x26)
+        }
+        finally { WireContext.Current = previous; }
+    }
+
+    [Fact]
+    public void Specialized_children_have_their_own_skill_areas_entries()
+    {
+        var aoe = SkillAreas.For(11_170_020);
+        Assert.NotNull(aoe);
+        Assert.Equal(4, aoe!.Max);
+
+        var debuffAoe = SkillAreas.For(11_190_050);
+        Assert.NotNull(debuffAoe);
+        Assert.Equal(4, debuffAoe!.Max);
+        Assert.NotEmpty(debuffAoe.TargetDebuffRows);
+    }
 }
