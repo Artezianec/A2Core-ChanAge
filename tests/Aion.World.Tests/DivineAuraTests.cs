@@ -63,6 +63,27 @@ public sealed class DivineAuraTests
         Assert.True(mob.Hp < mob.HpMax, "marker pulse damage hits enemies in the aura");
     }
 
+    [Fact]
+    public async Task Self_cast_with_a_zero_location_places_the_marker_at_the_caster()
+    {
+        var (session, _) = await SkillEffectTests.Setup("Cleric");
+        session.LearnForTests(DivineAura);
+        var caster = session.Position!.Value;
+        Assert.NotEqual(Vector3d.Zero, caster);
+
+        var placed = session.PlaceZoneForTest(DivineAura, session.PlayerKey, Vector3d.Zero, Now);
+        Assert.Single(placed, p => GameSessionTestHelpers.Op(p) == 0x3641);
+        Assert.Equal(1, session.PlacedZoneCount);
+        var markerPosition = session.Targets!.Values.Single(t => t.NpcId == 2920637).Position;
+        Assert.Equal(caster.X, markerPosition.X, 1);
+        Assert.Equal(caster.Y, markerPosition.Y, 1);
+
+        await session.TickAsync(Now + 700);
+        var wires = session.BuffWires();
+        Assert.Contains(wires, w => w.AbnormalId == 171500031);
+        Assert.Contains(wires, w => w.AbnormalId == 171500041);
+    }
+
     static byte[] Cast(int skillId, int targetKey, Vector3d at) =>
         new PacketWriter().U16(0x3800).U16(16).I32(skillId).U8(2).Varint(targetKey).F32(0).Vec3(at).U8(9).ToArray();
 

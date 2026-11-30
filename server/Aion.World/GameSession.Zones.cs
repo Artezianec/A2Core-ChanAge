@@ -23,7 +23,7 @@ partial class GameSession
         var replies = Dismiss(group, now);
         var slot = Enumerable.Range(0, SummonSlots).FirstOrDefault(s => !targets.ContainsKey(SummonKey(s)));
         var key = SummonKey(slot);
-        var centre = request.TargetKey != playerKey && targets.TryGetValue(request.TargetKey, out var locked) ? locked.Position : request.Location;
+        var centre = ZoneCentre(request);
         var t = new Target
         {
             Key = key, Name = zone.Name, Hp = 1, HpMax = 1, NpcId = zone.Npc, Position = centre,
@@ -38,6 +38,18 @@ partial class GameSession
         replies.AddRange(ZoneRangeNotice(skillId, zone, request, actionUid, key, t));
         zones.Add(new PlacedZone(key, group, skillId, zone, request, actionUid, zone.Ticks, now + NpcAi.HitDelayMs));
         return replies;
+    }
+
+    /// <summary>
+    /// Where a zone stands: an NPC target's position, else an ally player's (self or an ally cast carries no NPC target),
+    /// else the request location, else the caster. A self or ally cast can arrive with a zero location.
+    /// </summary>
+    Vector3d ZoneCentre(CastRequest request)
+    {
+        if (request.TargetKey != playerKey && targets!.TryGetValue(request.TargetKey, out var locked)) return locked.Position;
+        if (request.TargetKey != playerKey && worldPlayer?.Map?.Players.TryGetValue(request.TargetKey, out var ally) == true) return ally.Position;
+        if (request.Location != Vector3d.Zero) return request.Location;
+        return position ?? request.Location;
     }
 
     /// <summary>Zones whose next tick is due hurt the enemies in their area; a zone with no ticks left leaves.</summary>
@@ -146,7 +158,7 @@ partial class GameSession
             if (ally.Session.profileRace != profileRace || PvpHitKind(ally.Key) is not null) continue;
             if (!area.Contains(marker.Position, marker.Direction, ally.Position, NpcAi.PlayerRadius)) continue;
             foreach (var abnormalId in abnormalIds)
-                replies.AddRange(ally.Session.EngineApplyAbnormal(abnormalId, duration, playerKey, placed.SkillId, at));
+                ally.Send(ally.Session.EngineApplyAbnormal(abnormalId, duration, playerKey, placed.SkillId, at));
         }
         return replies;
     }
