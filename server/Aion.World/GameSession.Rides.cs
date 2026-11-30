@@ -221,8 +221,7 @@ public sealed partial class GameSession
             if (!AutoUsed(use)) continue;
             foreach (var key in storedItems.Where(s => s.Value.TemplateId == tid && s.Value.Location == "bag").Select(s => s.Key).ToList())
             {
-                var count = use.Effect is "GetStigmaShard" or "GetVehicleSoul" or "GetVehicleSoulCrystal"
-                    && storedItems.TryGetValue(key, out var stack)
+                var count = use.Effect is "GetStigmaShard" && storedItems.TryGetValue(key, out var stack)
                     ? (int)Math.Clamp(stack.Quantity, 1, int.MaxValue) : 1;
                 replies.AddRange(await UseItemAsync(key, now, ct, reply: false, count: count));
             }
@@ -496,24 +495,26 @@ public sealed partial class GameSession
     {
         if (Store is not { } store || CharacterId is not { } character || soulItems.Count == 0) return [];
         var replies = new List<byte[]>();
-        foreach (var tid in soulItems.Select(s => s.ItemId).Distinct())
+        // Only the granted count is spent per template: souls the bag already held (other stacks) stay in the bag.
+        foreach (var grantedTid in soulItems.GroupBy(s => s.ItemId))
         {
-            if (Boxes.Use(tid) is not { } use) continue;
-            foreach (var key in storedItems.Where(s => s.Value.TemplateId == tid && s.Value.Location == "bag").Select(s => s.Key).ToList())
+            if (Boxes.Use(grantedTid.Key) is not { } use) continue;
+            var remaining = grantedTid.Sum(s => s.Count);
+            foreach (var key in storedItems.Where(s => s.Value.TemplateId == grantedTid.Key && s.Value.Location == "bag").Select(s => s.Key).ToList())
             {
+                if (remaining <= 0) break;
                 if (!storedItems.TryGetValue(key, out var row)) continue;
-                var count = (int)Math.Clamp(row.Quantity, 1, int.MaxValue);
+                var count = (int)Math.Clamp(Math.Min(remaining, row.Quantity), 1, int.MaxValue);
                 List<byte[]>? applied = use.Effect switch
                 {
                     "GetVehicleSoul" => await UseSoulItemAsync(store, character, row, use, reply: false, ct, useCount: count, emitInventory: false),
                     "GetVehicleSoulCrystal" => await UseCrystalItemAsync(store, character, row, use, reply: false, ct, useCount: count, emitInventory: false),
                     _ => null,
                 };
-                if (applied is not null)
-                {
-                    replies.AddRange(applied);
-                    replies.AddRange(AchieveItemUse(tid, use.Effect));
-                }
+                if (applied is null) continue;
+                remaining -= count;
+                replies.AddRange(applied);
+                replies.AddRange(AchieveItemUse(grantedTid.Key, use.Effect));
             }
         }
         // Refresh cached inventory silently so consumed soul stacks are dropped from storedItems/inventory without emitting a kInventory 0x561b.

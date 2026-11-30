@@ -181,7 +181,7 @@ public sealed partial class GameSession
             // Official 2.0.13 (#1131 -> #1134 -> #1135 -> #1146 -> #1150):
             // Soul drops go through EItemContainerType::kAutoUseItem (4), never kInventory (0),
             // emit Add(kAutoUseItem) before 0x5621/0x561f, then 0x900d/0x9011 (no 0x5616), then Remove(kAutoUseItem, kAutoUseItem=38).
-            var soulTemplateIds = soulDrops.Select(d => d.ItemId).ToHashSet();
+            var soulKeys = soulDrops.Select(d => d.Uid).ToHashSet();
             var soulEntries = soulDrops.Select(d => (d.Uid, d.ItemId, d.Count)).ToList();
             foreach (var (autoKey, itemId, count) in soulEntries)
             {
@@ -196,7 +196,8 @@ public sealed partial class GameSession
             var bagGained = new List<(int ItemId, long Count)>();
             foreach (var item in loaded)
             {
-                if (soulTemplateIds.Contains(item.ItemId)) continue;
+                // Only the granted soul stacks are auto-used (kAutoUseItem); other stacks of the same template keep their kInventory change.
+                if (soulKeys.Contains(item.Key)) continue;
                 if (!inventory.TryGetValue(item.Key, out var before))
                 {
                     bagChanges.Add(new ItemModification(0, item, Increase: IncreaseDropItemGet));
@@ -212,7 +213,7 @@ public sealed partial class GameSession
             if (bagGained.Count > 0) replies.AddRange(AchieveItemsGained(bagGained));
             Remember(loaded);
             replies.AddRange(await AutoUseSoulDropsV213Async(soulEntries, now, ct));
-            var otherIds = taken.Where(d => !soulTemplateIds.Contains(d.ItemId)).Select(d => d.ItemId).ToList();
+            var otherIds = taken.Where(d => !soulKeys.Contains(d.Uid)).Select(d => d.ItemId).ToList();
             if (otherIds.Count > 0) replies.AddRange(await AutoUseAcquiredItemsAsync(otherIds, now, ct));
             replies.AddRange(KinaLootStatus(taken.Where(d => d.ItemId == KinaItemId).Sum(d => d.Count), now));
             return replies;
