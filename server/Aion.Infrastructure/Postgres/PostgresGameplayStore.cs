@@ -2025,9 +2025,13 @@ public sealed partial class PostgresGameplayStore(NpgsqlDataSource source, Progr
         await using var c=await source.OpenConnectionAsync(ct); await using var t=await c.BeginTransactionAsync(ct);
         if(!await Own(c,t,account.AccountId,character,ct)) return false;
         var build=await Scalar(c,t,"SELECT build_id FROM catalog.builds ORDER BY imported_at DESC LIMIT 1",ct) as string;
+        if(build is null) return false;
         foreach(var (template,count) in items)
-            if(build is not null && await Scalar(c,t,"SELECT template_id FROM catalog.items WHERE build_id=$1 AND template_id=$2",ct,build,template) is not null)
-                await Scalar(c,t,"SELECT game.grant_item($1,$2,$3,$4,$5)",ct,character,build,template,count,Guid.NewGuid());
+        {
+            // A template missing from the catalog must not succeed silently: the drop would vanish with no item.
+            if(await Scalar(c,t,"SELECT template_id FROM catalog.items WHERE build_id=$1 AND template_id=$2",ct,build,template) is null) return false;
+            await Scalar(c,t,"SELECT game.grant_item($1,$2,$3,$4,$5)",ct,character,build,template,count,Guid.NewGuid());
+        }
         await Execute(c,t,"INSERT INTO audit.events(action,character_id,actor_id,details) VALUES('loot_taken',$1,$2,$3)",ct,character,account.AccountId,
             Json(new {items=items.Select(i=>new[]{(long)i.TemplateId,i.Count})}));
         await t.CommitAsync(ct); return true;

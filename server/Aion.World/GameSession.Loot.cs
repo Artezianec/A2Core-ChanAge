@@ -160,6 +160,7 @@ public sealed partial class GameSession
             var granted = await Stored(async () => await store.GrantLootAsync(character, taken.Select(d => (d.ItemId, d.Count)).ToList(), ct) ? [[]] : []);
             if (granted.Count == 0) return [.. replies, .. taken.Select(d => LootPackets.LootReply(1, d.Uid, auto))];
         }
+        Note($"loot_taken: items=[{string.Join(',', taken.Select(d => d.ItemId))}] invChanges={taken.Count(d => d.ItemId is not KinaItemId)}");
         foreach (var d in taken)
         {
             drops.Remove(d.Uid);
