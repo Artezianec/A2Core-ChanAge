@@ -229,12 +229,23 @@ public static class RidePackets
     public static byte[] AbnormalDamage(int key, int casterKey, int uid, int effectId, int amount, int skillId) =>
         PacketWriter.Opcode(0x3805).Varint(key).U8(0x0a).Varint(casterKey).Varint(uid).I32(effectId).Varint(Math.Max(0, amount)).I32(skillId).ToArray();
 
-    /// <summary>0x5613 ItemUse_RS: result | item uid i64 | item id i32.</summary>
-    public static byte[] ItemUseReply(int result, long uid, int itemId) => PacketWriter.Opcode(ItemUseRs).U16(result).I64(uid).I32(itemId).ToArray();
+    /// <summary>EResult::kItem_Use_Success on 2.0.13 0x5613/0x5615 (OBSERVED ingame-2.a2p #3206, #3236, #1586, #3309).</summary>
+    public const ushort ItemUseSuccessWire = 0x0304;
 
-    /// <summary>0x5615 ItemUseByItemID_RS (dev 0x3757 + 0x1ebe): result i32 | uid i64 | item id i32 | use count i32 | pad i32.</summary>
+    /// <summary>0x5613 ItemUse_RS: result u16 | item uid i64 | item id i32 (16 B).</summary>
+    public static byte[] ItemUseReply(int result, long uid, int itemId)
+    {
+        var wireResult = WireContext.Current == WireVersion.V213 && result == 0 ? ItemUseSuccessWire : (ushort)result;
+        return PacketWriter.Opcode(ItemUseRs).U16(wireResult).I64(uid).I32(itemId).ToArray();
+    }
+
+    /// <summary>0x5615 ItemUseByItemID_RS: on 2.0.13 u16 result (0x0304) | i64 uid | i32 item id | i64 use count (24 B, OBSERVED #1586/#3309); 2.0.9 keeps i32 result.</summary>
     public static byte[] ItemUseByItemIdReply(int result, long uid, int itemId, int useCount) =>
-        PacketWriter.Opcode(ItemUseByItemIdRs).I32(result).I64(uid).I32(itemId).I32(useCount).I32(0).ToArray();
+        WireContext.Current == WireVersion.V213
+            ? PacketWriter.Opcode(ItemUseByItemIdRs)
+                .U16(result == 0 ? ItemUseSuccessWire : (ushort)result)
+                .I64(uid).I32(itemId).I64(useCount).ToArray()
+            : PacketWriter.Opcode(ItemUseByItemIdRs).I32(result).I64(uid).I32(itemId).I32(useCount).I32(0).ToArray();
 
     /// <summary>0x5616 ItemUse_NT: item uid i64 | item id i32 (OBSERVED: Life Potion 530126003).</summary>
     public static byte[] ItemUsed(long uid, int itemId) => PacketWriter.Opcode(ItemUseNt).I64(uid).I32(itemId).ToArray();

@@ -349,4 +349,37 @@ public sealed class ModernWireFixesTests
         }
         finally { RestoreWire(previous); }
     }
+
+    [Fact]
+    public async Task V213_cast_does_not_emit_unsolicited_383b_combat_state_on_reply()
+    {
+        var session = await GameSessionTestHelpers.EnterWorldAsync(new FakeCharacterStore(Guid.NewGuid()), Now, level: 45);
+        var basicAtk = new PacketWriter().U16(GameSession.BasicAtkRq).U8(0).Varint(1).ToArray();
+
+        var previous = Pin(WireVersion.V213);
+        try
+        {
+            var replies = await session.HandleAsync(basicAtk, Now + 100);
+            Assert.Contains(replies, p => Op(p) == 0x3802);
+            Assert.DoesNotContain(replies, p => Op(p) == GameSession.CombatStateOnRs);
+        }
+        finally { WireContext.Current = previous; }
+    }
+
+    [Fact]
+    public async Task V213_standing_dodge_emits_3806_skill_end_after_dash_window()
+    {
+        var session = await GameSessionTestHelpers.EnterWorldAsync(new FakeCharacterStore(Guid.NewGuid()), Now, level: 45);
+        var dodge = new PacketWriter().U16(0x3800).U16(0).I32(11000100).U8(2).Varint(1).F32(0).Vec3(Vector3d.Zero).ToArray();
+
+        var previous = Pin(WireVersion.V213);
+        try
+        {
+            var cast = await session.HandleAsync(dodge, Now + 100);
+            Assert.Contains(cast, p => Op(p) == 0x3802);
+            var after = await session.TickAsync(Now + 100 + GameSession.DodgeAbnormalOffMs + 10);
+            Assert.Contains(after, p => Op(p) == 0x3806);
+        }
+        finally { WireContext.Current = previous; }
+    }
 }

@@ -572,6 +572,9 @@ public sealed partial class GameSession
         if (fp > 0 && r.FpMax > 0) replies.Add(GamePackets.CharPoints(playerKey, [(CharPoint.Fp, r.Fp)]));
         if (effects.Any(e => e.Type == "Dispel_True")) replies.AddRange(DispelDebuffs(now));
         if (abnormal) replies.AddRange(ApplyItemAbnormals(skillId, effects, now));
+        // 2.0.13: close the item's 0x3802 SkillStart_NT with 0x3806 SkillEnd_NT so the client does not stay locked in skill state.
+        if (WireContext.Current == WireVersion.V213)
+            replies.Add(GamePackets.SkillEnd(playerKey, skillId, actionUid));
         return replies;
     }
 

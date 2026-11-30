@@ -2543,6 +2543,10 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
                     resources!.Update(),
                     GamePackets.SkillStart(started, actionUid, request.Yaw, request.Location, playerKey, actorKey: playerKey, cooldown: cooldown),
                 ];
+                // 2.0.13: standing dodge must still emit 0x3806 SkillEnd_NT (~200 ms later, OBSERVED ingame-1 #675/#688),
+                // otherwise the client stays stuck in skill state and refuses mounting ("cannot mount in current state").
+                if (WireContext.Current == WireVersion.V213)
+                    dodgeAbnormalOff = (0, started, (byte)actionUid, now + DodgeAbnormalOffMs, true);
                 return Finish(bisect);
             }
             var endAt = now + (variant == 5 ? DodgeLateEndMs : DodgeAbnormalOffMs);
@@ -2567,7 +2571,9 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         replies.AddRange(ChainCasterAbnormalReplies(skill, now));
         replies.AddRange(ClassSelfBuffs(skill, definition!, (byte)actionUid, now));
         replies.AddRange(ChainCastReplies(skill, now));
-        replies.Add(GamePackets.RequestAck(0x383a));
+        // 2.0.13 pairs 0x383B strictly 1:1 with 0x383A (OBSERVED 66/66 in ingame-1.a2p); an unsolicited 0x383B
+        // inside CastReplies leaves the client's combat state locked on and blocks mounting ("cannot mount in current state").
+        if (WireContext.Current != WireVersion.V213) replies.Add(GamePackets.RequestAck(0x383a));
         replies.Add(CastReplyFor(request, true));
         replies.AddRange(EnterCombat(now));
         replies.Add(resources!.Update());
