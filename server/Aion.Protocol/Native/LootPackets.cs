@@ -24,6 +24,22 @@ public static class LootPackets
     /// count u32 | owner type u8 | owner i64 (character, server in the top 16 bits) | ownership expiry i64 | drop type u8 |
     /// race u8; then EDropNotifyReason.
     /// </summary>
+    /// <summary>
+    /// 2.0.13 sends one 67-byte 0x561e packet per drop (OBSERVED: all 0x561e frames in ingame-1/2/3.a2p are 67 B).
+    /// 2.0.9/2.0.12 keep the single batched packet.
+    /// </summary>
+    public static List<byte[]> DropItemPackets(IReadOnlyList<DropItem> drops, byte reason = Create)
+    {
+        if (drops.Count == 0) return [];
+        if (WireContext.Current == WireVersion.V213 && drops.Count > 1)
+        {
+            var packets = new List<byte[]>(drops.Count);
+            for (var i = 0; i < drops.Count; i++) packets.Add(DropItems([drops[i]], reason));
+            return packets;
+        }
+        return [DropItems(drops, reason)];
+    }
+
     public static byte[] DropItems(IReadOnlyList<DropItem> drops, byte reason = Create)
     {
         if (drops.Count > byte.MaxValue) throw new ArgumentException("At most 255 drops in one batch", nameof(drops));

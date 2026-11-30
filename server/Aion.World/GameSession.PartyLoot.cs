@@ -52,12 +52,13 @@ public sealed partial class GameSession
             var at = target.Position with { X = target.Position.X + Math.Cos(angle) * radius, Y = target.Position.Y + Math.Sin(angle) * radius };
             var ground = new GroundDrop(key, uid, item, count, target.Position, at, now + DropLifetimeMs);
             drops[uid] = ground;
+            var ownerRace = WireContext.Current == WireVersion.V213 ? (byte)3 : (byte)profileRace;   // 2.0.13 drops are ERace::All
             placed.Add(new DropItem(key, target.Position, at, uid, item, (int)Math.Min(int.MaxValue, count), selected?.WireId ?? playerKey,
-                now + DropLifetimeMs, (byte)profileRace));
+                now + DropLifetimeMs, ownerRace));
         }
         if (placed.Count > 0)
         {
-            replies.Add(LootPackets.DropItems(placed));
+            replies.AddRange(LootPackets.DropItemPackets(placed));
             BroadcastDropVisual(placed);
         }
         return replies;
@@ -75,7 +76,7 @@ public sealed partial class GameSession
     void BroadcastDropVisual(IReadOnlyList<DropItem> drops)
     {
         if (drops.Count == 0 || worldPlayer?.Map is not { } map) return;
-        map.BroadcastAll([LootPackets.DropItems(drops)], worldPlayer);
+        map.BroadcastAll(LootPackets.DropItemPackets(drops), worldPlayer);
     }
 
     /// <summary>

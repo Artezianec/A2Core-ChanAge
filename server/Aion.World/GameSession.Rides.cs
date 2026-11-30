@@ -221,7 +221,8 @@ public sealed partial class GameSession
             if (!AutoUsed(use)) continue;
             foreach (var key in storedItems.Where(s => s.Value.TemplateId == tid && s.Value.Location == "bag").Select(s => s.Key).ToList())
             {
-                var count = use.Effect == "GetStigmaShard" && storedItems.TryGetValue(key, out var stack)
+                var count = use.Effect is "GetStigmaShard" or "GetVehicleSoul" or "GetVehicleSoulCrystal"
+                    && storedItems.TryGetValue(key, out var stack)
                     ? (int)Math.Clamp(stack.Quantity, 1, int.MaxValue) : 1;
                 replies.AddRange(await UseItemAsync(key, now, ct, reply: false, count: count));
             }

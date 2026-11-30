@@ -347,16 +347,17 @@ public sealed partial class GameSession
     // ---------- Warp leave ----------
 
     /// <summary>
-    /// CharWarpLeave_NT 0x373c to those around before a teleport: key, pos, dir f32, move state, substate, EWarpReason
-    /// (1 TeleportCasterEffect, 5 Cutscene), skill i32, effect i32, duration i32 (usmap order; no official sample).
+    /// CharWarpLeave_NT 0x373c to those around (and to the player on V213) before a teleport: key, pos, dir f32,
+    /// move state, substate, EWarpReason (1 TeleportCasterEffect, 5 Cutscene), skill i32, effect i32, duration i32.
     /// </summary>
-    void BroadcastWarpLeave(byte effect, bool cutscene)
+    byte[]? BroadcastWarpLeave(byte effect, bool cutscene)
     {
-        if (worldPlayer?.Map is null || position is not { } here) return;
+        if (worldPlayer?.Map is null || position is not { } here) return null;
         var leave = WireContext.IsModern
             ? PlayerPackets.WarpLeave(playerKey, here, worldPlayer.Heading, 0, 0, cutscene ? (byte)5 : (byte)1, effectId: effect)
             : PacketWriter.Opcode(0x373c).Varint(playerKey).Vec3(here).F32(worldPlayer.Heading).U8(0).U8(0).U8(cutscene ? 5 : 1)
                 .I32(0).I32(effect).I32(0).ToArray();
         worldPlayer.Map.Broadcast(worldPlayer, [leave]);
+        return leave;
     }
 }

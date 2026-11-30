@@ -33,7 +33,9 @@ partial class GameSession
         targets[key] = t;
         summonKeys[group] = key;
         seenNpcs.Add(key);
-        replies.Add(GamePackets.NpcAppear(t.Appearance() with { Reason = NpcAppearance.NpcSpawnReason }));
+        // 2.0.13 links the zone marker to its caster through _parent_key (mask 0x10); 2.0.9/2.0.12 sent none.
+        var parentKey = WireContext.Current == WireVersion.V213 ? playerKey : 0;
+        replies.Add(GamePackets.NpcAppear(t.Appearance() with { Reason = NpcAppearance.NpcSpawnReason, ParentKey = parentKey }));
         replies.AddRange(ZoneCastEffects(skillId, zone, request, actionUid, key));
         replies.AddRange(ZoneRangeNotice(skillId, zone, request, actionUid, key, t));
         zones.Add(new PlacedZone(key, group, skillId, zone, request, actionUid, zone.Ticks, now + NpcAi.HitDelayMs));

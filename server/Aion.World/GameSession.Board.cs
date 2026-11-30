@@ -76,7 +76,7 @@ public sealed partial class GameSession
     /// from raidrelay.com Global snapshot 2026-11-17; matches boxes.json ride_board_exp 500/250/250 and 250,000 total NeedExp;
     /// pending official &lt;Lv10 0x9017/0x9018 capture).
     /// </summary>
-    const int AnalyzeExpPerSlot = 100;
+    internal const int AnalyzeExpPerSlot = 100;
 
     static CreatureBoard ApplyBoardExp(CreatureBoard board, int exp)
     {

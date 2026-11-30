@@ -239,8 +239,18 @@ public sealed partial class GameSession
         if (o.IsOverlapUsage)
             return [GamePackets.InteractEnvObjReply(key2, 1), GamePackets.InteractEnvObjAvailableState(key2)];
         // A refusal carries the available state too, so the client's interaction never stays open on it.
-        if (!PlayerMayUseEnvObj(found, o) || CarryRefused(o)) return [GamePackets.InteractEnvObjReply(key2, 1), GamePackets.InteractEnvObjAvailableState(key2)];
-        if (EnvObjCombatPowerRefused(found, o)) return [GamePackets.InteractEnvObjReply(key2, 1), GamePackets.InteractEnvObjAvailableState(key2)];
+        var mayUse = PlayerMayUseEnvObj(found, o);
+        var carryRefused = CarryRefused(o);
+        if (!mayUse || carryRefused)
+        {
+            Note($"envobj_refused: key={key2} env={o.Env} name={o.Name} reason=quest_or_carry mayUse={mayUse} carryRefused={carryRefused}");
+            return [GamePackets.InteractEnvObjReply(key2, 1), GamePackets.InteractEnvObjAvailableState(key2)];
+        }
+        if (EnvObjCombatPowerRefused(found, o))
+        {
+            Note($"envobj_refused: key={key2} env={o.Env} name={o.Name} reason=combat_power");
+            return [GamePackets.InteractEnvObjReply(key2, 1), GamePackets.InteractEnvObjAvailableState(key2)];
+        }
         if (PoolOrRiftRefusal(found, o, key2, now) is { } poolRefused) return poolRefused;   // hidden cubes and rifts (GameSession.Rifts.cs)
         if (o.Gather is not null && GatherFailReason(o) is { } gatherFail) return GatherRefusedPackets(key2, gatherFail);
         if (position is { } at && !WorldObjects.WithinInteractReach(o, at))
@@ -408,11 +418,37 @@ public sealed partial class GameSession
     readonly List<int> engraved = [];
     public IReadOnlyList<int> Engraved => engraved;
 
-    /// <summary>World entry: the engraved list (0x9232) and the map's Kibelisks (0x3634).</summary>
+    /// <summary>Kibelisks currently shown to the client on V213 (streamed by distance, see <see cref="SyncKibelisks"/>).</summary>
+    readonly HashSet<int> shownKibelisks = [];
+
+    /// <summary>World entry: the engraved list (0x9232) and the map's Kibelisks (0x3634; none on V213, streamed after the load).</summary>
     List<byte[]> KibeliskSpawns(int mapId, long now)
     {
         var replies = new List<byte[]> { GamePackets.EngravedTeleportArtifacts(engraved) };
+        shownKibelisks.Clear();
+        if (WireContext.Current == WireVersion.V213) return replies;
         replies.AddRange(KibeliskEnvObjectSpawns(mapId, now));
+        return replies;
+    }
+
+    /// <summary>
+    /// 2.0.13 only: Kibelisks are streamed by distance like the other env objects (0x3634 within the view range,
+    /// 0x3635 beyond the forget range). Held back while <see cref="V213BlockPrematureEnvSpawns"/> (before 0x6AF4 LoadComplete_RQ).
+    /// </summary>
+    List<byte[]> SyncKibelisks(Vector3d at, long now)
+    {
+        if (WireContext.Current != WireVersion.V213 || V213BlockPrematureEnvSpawns) return [];
+        var replies = new List<byte[]>();
+        var placed = Kibelisks.OnMap(worldMap);
+        for (var i = 0; i < placed.Count; i++)
+        {
+            var k = placed[i];
+            double dx = k.Position[0] - at.X, dy = k.Position[1] - at.Y, distance2 = dx * dx + dy * dy;
+            if (distance2 <= NpcViewRange * NpcViewRange && shownKibelisks.Add(i))
+                replies.Add(GamePackets.EnvObjSpawn(Kibelisks.FirstKey + i, k.EnvObj, new Vector3d(k.Position[0], k.Position[1], k.Position[2]), k.Yaw, now, k.UniqueKey, k.Relationship));
+            else if (distance2 > NpcForgetRange * NpcForgetRange && shownKibelisks.Remove(i))
+                replies.Add(GamePackets.EnvObjDespawn(Kibelisks.FirstKey + i));
+        }
         return replies;
     }
 
@@ -507,7 +543,8 @@ public sealed partial class GameSession
         }
         var arrival = Kibelisks.ArrivalPoint(mapId, placement, data.MapPoints(mapId), ArtifactArrivalRange);
         Note($"UseTeleportArtifact {artifactId}: map {mapId} at {arrival.X:F0},{arrival.Y:F0},{arrival.Z:F0}");
-        replies.AddRange(Teleport(mapId, arrival, now));
+        // Official 2.0.13 (#2017): PrepareEnterMap_NT carries EAppearReasonType::Teleport (2).
+        replies.AddRange(Teleport(mapId, arrival, now, reason: WireContext.Current == WireVersion.V213 ? (byte)2 : (byte)0));
         return replies;
     }
 
