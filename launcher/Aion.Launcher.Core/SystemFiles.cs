@@ -60,6 +60,7 @@ public static class HostsFile
     [
         "bladnoch.ncsoft.com", "lagavulin.ncsoft.com", "atp-json.ncsoft.com",
         "sdk.gpa.ncsoft.com", "stun.gpa.ncsoft.com", "nccr-api.global.nc.com",
+        "lime-frankfurt-p4-api.plaync.com",
     ];
 
     /// <summary>

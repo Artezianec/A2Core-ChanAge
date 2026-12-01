@@ -197,6 +197,19 @@ public static class LauncherLoc
         $"Each time you press Play, Windows asks for permission: {name} points the game's online services at this server while the game runs and removes them afterwards.",
         $"При каждом «Играть» Windows запросит разрешение: {name} направляет онлайн-сервисы игры на этот сервер на время сессии.");
     public static string ButtonVerifyRepair => T("Verify/repair files", "Проверить/починить");
+    public static string ButtonOpenLogFolder => T("Open log folder", "Открыть папку журналов");
+    public static string ButtonCopyDiagnostics => T("Copy diagnostics", "Копировать диагностику");
+    public static string DiagnosticsCopied => T("Diagnostics copied to the clipboard.", "Диагностика скопирована в буфер обмена.");
+    public static string DiagnosticsNoLog => T("No diagnostics log yet. Press Play once to create a session log.", "Журнал ещё не создан. Нажмите «Играть», чтобы создать файл журнала.");
+    public static string ErrRedirectNcGuardHosts => T(
+        "The game's anti-cheat already changed the hosts file, so the launcher could not add its redirect. Use the private 2.0.9.0 client, or close other AION2 tools and try again. Details are in the log folder.",
+        "Античит уже изменил hosts — лаунчер не смог добавить перенаправление. Используйте частный клиент 2.0.9.0 или закройте прочие средства AION2. Подробности в папке журналов.");
+    public static string ErrRedirectHostsMissing => T(
+        "The hosts redirect was not applied (administrator approval may have been denied). Open the log folder for details.",
+        "Перенаправление hosts не применено (возможно, отказано в правах администратора). Подробности — в папке журналов.");
+    public static string ErrRedirectSteamNoHook => T(
+        "The Steam copy started without the launcher's DNS hook (hosts redirect only). Config/login hosts should redirect automatically for Steam clients; if you still see the official server list, check the session log.",
+        "Копия Steam без DNS-хука (только hosts). Config/login-хосты перенаправляются автоматически; если виден официальный список, смотрите журнал сессии.");
     public static string ButtonRepairFirewall => T("Repair firewall", "Брандмауэр");
     public static string ButtonUninstall => T("Uninstall", "Удалить");
     public static string StatusPlaying => T("Playing. A2Core Launcher waits here until the game closes.", "Игра запущена. Лаунчер ждёт закрытия игры.");

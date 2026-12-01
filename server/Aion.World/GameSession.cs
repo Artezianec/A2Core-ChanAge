@@ -791,9 +791,12 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             // that waited for its cutscene (a PCTeleport's value 3).
             case 0xe334 when CutsceneComplete(plain) is { } ended:
                 return await WithMapEventClearsFlushedAsync(MapEventCutsceneDone(ended.Name, ended.Key, now), ct);
-            case 0x8d40: return [GamePackets.ClientOptionReply()];
-            case 0xffb3 when plain.Length == 182:
+            case ClientKeyBindingInfoRt when plain.Length == 182:
                 return [GamePackets.ClientStatusReportAck()];
+            case ClientKeyBindingInfoRt:
+                StoreClientKeyBindingInfo(plain);
+                return [];
+            case 0x8d40: return [GamePackets.ClientOptionReply()];
             // UpdateClientEnvSetting_RQ (dev 0x397D): the RS and the settings echoed as the NT (CANDIDATE; not yet seen from our client).
             case 0x8d42 when plain.Length > 2: return [GamePackets.ClientEnvSettingReply(), [0x44, 0x8d, .. plain.AsSpan(2)]];
             // MoveToLoginServer_RQ (the character screen's back button; live 2026-10-19 unanswered, the client hung):
@@ -1781,6 +1784,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             v213DeferEnvObjectSpawns = false;
             all.Add(GamePackets.ClientSettings(playerKey, state.WireId, state.Appearance));
             all.Add(GamePackets.NcGuardData());
+            all.AddRange(ModernEntryPackets(now));
             all.RemoveAll(b => b.Length >= 2 && (b[0] | b[1] << 8) == 0x3623);
             var stage1 = all.Where(b => EntryPriority(b) < 100).OrderBy(EntryPriority).ToList();
             var lists = all.Where(b => EntryPriority(b) == 100 && !EntryAfterLoad(b)).ToList();
@@ -1835,7 +1839,9 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     {
         v213AwaitingLoadComplete = false;
         var at = position ?? spawn?.Position ?? GamePackets.SpawnPosition;
-        var replies = new List<byte[]> { GamePackets.ServerEnterMapPos(at) };
+        // _char_key is the character's wire key (OBSERVED 26 B: Vec3 | varint key | u16 result |
+        // i32 ticket | i32 frame); the old 23976 was a captured key+result pair, not our character.
+        var replies = new List<byte[]> { GamePackets.ServerEnterMapPos(at, playerKey, ticket: 0, frame: 2) };
         if (deferredSpawn is { Count: > 0 } burst)
         {
             var fresh = RefreshNpcAppearPackets(burst);
@@ -3384,11 +3390,11 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
 
     /// <summary>
     /// Requests that are map work (see <see cref="SharedWorld"/>): position reports, pings, cast brackets and
-    /// session-local silent telemetry (0x3601 Tick_RQ, 0x3651, 0xFFA0/0xFFA1, 0xFFB3) touch only this player or its
+    /// session-local silent telemetry (0x3601 Tick_RQ, 0x3651, 0xFFA0/0xFFA1, ClientKeyBindingInfoRt) touch only this player or its
     /// map, so they run with the shared map lock instead of serializing the whole world.
     /// </summary>
     public static bool IsMapRequest(byte[] plain) =>
-        plain.Length >= 2 && (Opcode(plain) is 0x3601 or 0x3602 or 0x3651 or 0xFFA0 or 0xFFA1 or 0xFFB3
+        plain.Length >= 2 && (Opcode(plain) is 0x3601 or 0x3602 or 0x3651 or 0xFFA0 or 0xFFA1 or ClientKeyBindingInfoRt
             || plain.Length == 2 && Opcode(plain) is 0x383a or 0x383c
             || PositionReport(plain) is not null);
 
@@ -3760,9 +3766,17 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         return p.IsFinite && Math.Abs(p.X) < 1e7 && Math.Abs(p.Y) < 1e7 && Math.Abs(p.Z) < 1e7 ? p : null;
     }
 
-    /// <summary>0xe334: varint length | UTF-8 cutscene name | i64 group request key. Null when it does not parse.</summary>
+    /// <summary>0xe334: varint length | UTF-8 cutscene name | i64 group request key (2.0.9) or u8 ascii name | u32 event id (2.0.13). Null when it does not parse.</summary>
     public static (string Name, long Key)? CutsceneComplete(byte[] plain)
     {
+        if (plain.Length < 4) return null;
+        if (Aion.Core.ClientProtocolRuntime.Current.UsesOfficial2013Wire && plain.Length >= 8 && plain[2] is var len and > 0 and < 128
+            && 3 + len + 4 <= plain.Length)
+        {
+            var name = System.Text.Encoding.ASCII.GetString(plain, 3, len);
+            var eventId = BitConverter.ToUInt32(plain, 3 + len);
+            return (name, eventId);
+        }
         int at = 2, length = 0, shift = 0;
         while (true)
         {
@@ -3772,7 +3786,12 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             if (b < 0x80) break;
             shift += 7;
         }
-        if (at + length + 8 > plain.Length) return null;
+        if (at + length + 8 > plain.Length)
+        {
+            if (at + length + 4 == plain.Length)
+                return (System.Text.Encoding.UTF8.GetString(plain, at, length), BitConverter.ToUInt32(plain, at + length));
+            return null;
+        }
         return (System.Text.Encoding.UTF8.GetString(plain, at, length), BitConverter.ToInt64(plain, at + length));
     }
 

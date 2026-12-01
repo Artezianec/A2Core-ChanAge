@@ -7,8 +7,13 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        var launcherDir = AppContext.BaseDirectory;
         // Elevated helper modes (firewall setup, hosts session, cleanup) run without a window.
+        if (args is [{ } mode, ..] && mode.StartsWith("--", StringComparison.Ordinal))
+            _ = LauncherDiagnostics.TryAttachSession(launcherDir);
         if (Elevated.Run(args) is { } exit) return exit;
+        LauncherDiagnostics.StartSession(launcherDir, Install.Version, LauncherDiagnostics.ResolveSourceCommit());
+        LauncherDiagnostics.Write("process", $"elevation={LauncherPlatform.DescribeElevation()} cwd={Environment.CurrentDirectory}");
         // After a self-update: the previous exe (still closing) and any unfinished download.
         if (Environment.ProcessPath is { } exe) _ = LauncherUpdate.RemoveLeftoversAsync(exe);
         ApplicationConfiguration.Initialize();

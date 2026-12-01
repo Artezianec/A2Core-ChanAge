@@ -34,7 +34,7 @@ public sealed class LoginWorldIdentityTests
     [Fact]
     public void Modern_np_login_accepts_usmap_field_order_with_varint_lengths()
     {
-        const string ticket = "a1b2c3d4e5f607182930415263748596a7b8c9d0e1f203142536475869708192a0b1c2d3";
+        const string ticket = "a1b2c3d4e5f607182930415263748596a7b8c9d0e1f20314253647586970819";
         var body = PacketWriter.Opcode(0x3905)
             .String("steam").String(ticket).String("").String("platform-session").String("42").String("en-US")
             .ToArray();
@@ -46,7 +46,7 @@ public sealed class LoginWorldIdentityTests
     [Fact]
     public void Modern_np_login_accepts_u16_length_strings()
     {
-        const string ticket = "f1e2d3c4b5a69788796a594837261504f3e2d1c0b9a89786756453423120191817161514131211";
+        const string ticket = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
         var body = BuildU16LengthLogin("steam", ticket, "", "", "", "en");
         var id = ClientIdentity.Parse(body, game: false, tryVarintNpLogin: true);
         Assert.Equal(ticket, id.AuthnToken);

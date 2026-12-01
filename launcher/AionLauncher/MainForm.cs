@@ -969,10 +969,11 @@ sealed class MainForm : Form
 
         var tools = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, S(18), 0, S(4)) };
         var verify = MakeButton(LauncherLoc.ButtonVerifyRepair); var repair = MakeButton(LauncherLoc.ButtonRepairFirewall); var uninstall = MakeButton(LauncherLoc.ButtonUninstall);
-        foreach (var button in new[] { verify, repair, uninstall }) { button.Width = S(150); button.Height = S(34); }
-        tools.Controls.AddRange([verify, repair, uninstall]);
+        var openLogs = MakeButton(LauncherLoc.ButtonOpenLogFolder); var copyDiag = MakeButton(LauncherLoc.ButtonCopyDiagnostics);
+        foreach (var button in new[] { verify, repair, openLogs, copyDiag, uninstall }) { button.Width = S(150); button.Height = S(34); }
+        tools.Controls.AddRange([verify, repair, openLogs, copyDiag, uninstall]);
         stack.Controls.Add(tools);
-        Control[] all = [play, verify, repair, uninstall, signOut, servers, versionBox];
+        Control[] all = [play, verify, repair, openLogs, copyDiag, uninstall, signOut, servers, versionBox];
 
         signOut.LinkClicked += async (_, _) =>
         {
@@ -989,7 +990,11 @@ sealed class MainForm : Form
             var ok = await RunAsync(async ct =>
             {
                 using var game = await current.PlayAsync(found, s => SetStatus(s), ProgressReporter(), ct);
-                SetStatus(LauncherLoc.StatusPlaying);
+                if (LauncherDiagnostics.LastUserFacingRedirectMessage is { } redirectWarn
+                    && LauncherDiagnostics.LastRedirectSummary?.StartsWith("REDIRECT FAILED", StringComparison.Ordinal) == true)
+                    SetStatus(redirectWarn, error: true);
+                else
+                    SetStatus(LauncherLoc.StatusPlaying);
                 WindowState = FormWindowState.Minimized;
                 await game.WaitForExitAsync(CancellationToken.None);
                 // The client may hand over to child processes; wait for the whole copy to close.
@@ -1024,6 +1029,27 @@ sealed class MainForm : Form
             SetStatus(LauncherLoc.StatusRestoringFirewall);
             SetStatus(await current.RepairFirewallAsync() ? LauncherLoc.FirewallRestored : LauncherLoc.FirewallRepairFailed);
         }, all);
+        openLogs.Click += (_, _) =>
+        {
+            var folder = LauncherDiagnostics.LogsFolder ?? LauncherDiagnostics.LogsDirectoryFor(AppContext.BaseDirectory);
+            Directory.CreateDirectory(folder);
+            if (LauncherDiagnostics.LogFilePath is { } file) LauncherPlatform.RevealInExplorer(file);
+            else LauncherPlatform.RevealInExplorer(folder);
+        };
+        copyDiag.Click += (_, _) =>
+        {
+            if (LauncherDiagnostics.LogFilePath is null)
+            {
+                SetStatus(LauncherLoc.DiagnosticsNoLog, error: true);
+                return;
+            }
+            var report = LauncherDiagnostics.BuildClipboardReport(Install.Version, LauncherDiagnostics.ResolveSourceCommit(), [
+                $"server={current.Config.Name} client={current.Version.Id}",
+                $"redirect={LauncherDiagnostics.LastRedirectSummary ?? "n/a"}",
+            ]);
+            Clipboard.SetText(report);
+            SetStatus(LauncherLoc.DiagnosticsCopied);
+        };
         uninstall.Click += async (_, _) =>
         {
             if (MessageBox.Show(this, LauncherLoc.DialogRemoveLauncher(Install.Name), Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;

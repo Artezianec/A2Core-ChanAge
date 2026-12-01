@@ -272,7 +272,8 @@ public sealed class QuestLog(QuestBook book, int race)
 
     /// <summary>Quests an NPC offers now (its start NPC, acquired by talking).</summary>
     public IEnumerable<string> OfferedBy(int npcId, int level) =>
-        book.Quests.Where(q => q.Value.StartNpc == npcId && q.Value.Acquire == "Npc" && CanAccept(q.Key, level)).Select(q => q.Key);
+        book.Quests.Where(q => q.Value.StartNpc is { } start && OfficialStarterHubNpcs.MatchesQuestNpc(npcId, start)
+                              && q.Value.Acquire == "Npc" && CanAccept(q.Key, level)).Select(q => q.Key);
 
     /// <summary>
     /// The follow-up a turn-in adds by itself (0x8d11 after the reward), or null. Quest.dat gate: only when the next quest's
@@ -431,17 +432,19 @@ public sealed class QuestLog(QuestBook book, int race)
         Progress(o => o.Type == "ClearMapEvent" && o.Target == mapEvent, level: level);
 
     public List<QuestRecord> Talked(int npcId, int level) =>
-        Progress(o => o.Type is "AskNpc" or "CloseNpc" && o.Npc == npcId, level: level);
+        Progress(o => o.Type is "AskNpc" or "CloseNpc" && o.Npc is { } questNpc && OfficialStarterHubNpcs.MatchesQuestNpc(npcId, questNpc), level: level);
 
     /// <summary>The talk with an NPC ended (0xe242): AskNpc / CloseNpc count only on the quests and steps that were open when
     /// the dialog opened (<see cref="OpenTalks"/>), so a quest accepted from the same dialog is not credited by it.</summary>
     public List<QuestRecord> Talked(int npcId, int level, IReadOnlyCollection<(string Code, int Step)> openedOn) =>
-        Progress(o => o.Type is "AskNpc" or "CloseNpc" && o.Npc == npcId, level: level, only: q => openedOn.Contains((q.Code, q.Step)));
+        Progress(o => o.Type is "AskNpc" or "CloseNpc" && o.Npc is { } questNpc && OfficialStarterHubNpcs.MatchesQuestNpc(npcId, questNpc),
+            level: level, only: q => openedOn.Contains((q.Code, q.Step)));
 
     /// <summary>Incomplete quests whose current step still needs a talk (AskNpc / CloseNpc) with this NPC.</summary>
     public List<(string Code, int Step)> OpenTalks(int npcId) =>
         quests.Values.Where(q => q.Status == Incomplete && CurrentStep(q) is { } step
-                && step.Objectives.Take(6).Select((o, i) => o.Type is "AskNpc" or "CloseNpc" && o.Npc == npcId && q.Goals[i] < o.Count).Any(x => x))
+                && step.Objectives.Take(6).Select((o, i) => o.Type is "AskNpc" or "CloseNpc" && o.Npc is { } questNpc
+                    && OfficialStarterHubNpcs.MatchesQuestNpc(npcId, questNpc) && q.Goals[i] < o.Count).Any(x => x))
             .Select(q => (q.Code, q.Step)).ToList();
 
     /// <summary>Using a quest object (UseEnvObj names EnvObjData ids).</summary>

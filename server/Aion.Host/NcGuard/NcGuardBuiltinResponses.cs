@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Aion.Protocol.Lime;
 
 namespace Aion.Host.NcGuard;
 
@@ -27,15 +28,27 @@ public static class NcGuardBuiltinResponses
         new("sdk.gpa.ncsoft.com", "POST", null, "/api/device/", "application/json", DeviceApiSuccessBody()),
     ];
 
+    public static bool IsLimePlayncApiHost(string host) =>
+        host.StartsWith("lime-", StringComparison.OrdinalIgnoreCase)
+        && host.EndsWith("-api.plaync.com", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsTrackedHost(string host) =>
         host.Equals("sdk.gpa.ncsoft.com", StringComparison.OrdinalIgnoreCase)
         || host.Equals("bladnoch.ncsoft.com", StringComparison.OrdinalIgnoreCase)
         || host.Equals("lagavulin.ncsoft.com", StringComparison.OrdinalIgnoreCase)
         || host.Equals("atp-json.ncsoft.com", StringComparison.OrdinalIgnoreCase)
-        || host.Equals("nccr-api.global.nc.com", StringComparison.OrdinalIgnoreCase);
+        || host.Equals("nccr-api.global.nc.com", StringComparison.OrdinalIgnoreCase)
+        || IsLimePlayncApiHost(host);
 
     public static bool TryReply(string host, string method, string path, out byte[] body, out string contentType)
     {
+        // Official in-world: lime-*-p4-api.plaync.com POST heartbeat (~30 s). Same BaseResponse as Lime chat.
+        if (IsLimePlayncApiHost(host) && method is "POST" or "GET" or "PUT" or "PATCH")
+        {
+            body = PlayncApiSuccessBody();
+            contentType = "application/json";
+            return true;
+        }
         foreach (var rule in Rules)
         {
             if (!string.Equals(rule.Host, host, StringComparison.OrdinalIgnoreCase)) continue;
@@ -56,6 +69,9 @@ public static class NcGuardBuiltinResponses
         errorCode = 0,
         message = "success",
     }, Json));
+
+    static byte[] PlayncApiSuccessBody() =>
+        JsonSerializer.SerializeToUtf8Bytes(LimeWire.Ok(), LimeWire.Json);
 
     /// <summary>Non-empty placeholder for GET /def.ec until an official lagavulin capture is checked in.</summary>
     static byte[] LagavulinDefEcStub()

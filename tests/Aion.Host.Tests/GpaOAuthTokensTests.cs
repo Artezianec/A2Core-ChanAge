@@ -39,6 +39,23 @@ public sealed class GpaOAuthTokensTests
         Assert.False(GpaOAuthTokens.IsOAuthTokenPath("sdk.gpa.ncsoft.com", "POST", "/api/device/data"));
     }
 
+    [Fact]
+    public void Refresh_grant_keeps_client_refresh_token_and_issues_fresh_access_exp()
+    {
+        var initial = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+        using var first = JsonDocument.Parse(GpaOAuthTokens.TokenResponse(initial, "client_credentials"));
+        var refresh = first.RootElement.GetProperty("refresh_token").GetString()!;
+        var refreshAt = initial.AddSeconds(60);
+        var body = Encoding.UTF8.GetBytes($"grant_type=refresh_token&refresh_token={Uri.EscapeDataString(refresh)}");
+        using var doc = JsonDocument.Parse(GpaOAuthTokens.TokenResponse(refreshAt, "refresh_token", body));
+        Assert.Equal(refresh, doc.RootElement.GetProperty("refresh_token").GetString());
+        var access = doc.RootElement.GetProperty("access_token").GetString()!;
+        var payload = JsonDocument.Parse(Base64Url(access.Split('.')[1])).RootElement;
+        Assert.Equal(refreshAt.ToUnixTimeSeconds(), payload.GetProperty("iat").GetInt64());
+        Assert.Equal(refreshAt.ToUnixTimeSeconds() + GpaOAuthTokens.DefaultLifetimeSeconds, payload.GetProperty("exp").GetInt64());
+        Assert.Equal(GpaOAuthTokens.DefaultLifetimeSeconds, doc.RootElement.GetProperty("expires_in").GetInt32());
+    }
+
     static byte[] Base64Url(string data)
     {
         var padded = data.Replace('-', '+').Replace('_', '/');

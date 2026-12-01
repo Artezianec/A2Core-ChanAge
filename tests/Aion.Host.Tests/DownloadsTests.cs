@@ -90,6 +90,8 @@ public sealed class DownloadsTests : IAsyncDisposable
         public Task<VerifiedAccount?> AuthenticateAsync(string token, CancellationToken ct) =>
             Task.FromResult(token == Token ? new VerifiedAccount(Guid.NewGuid()) : null);
         public Task<bool> RegisterAsync(string username, string password, CancellationToken ct) => Task.FromResult(false);
+        public Task<Guid?> FindAccountIdByUsernameAsync(string username, CancellationToken cancellationToken = default) => Task.FromResult<Guid?>(null);
+        public Task<bool> VerifyPasswordAsync(Guid accountId, string password, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task<AccountSession?> SignInAsync(string username, string password, CancellationToken ct) => Task.FromResult<AccountSession?>(null);
         public Task SignOutAsync(string token, CancellationToken ct) => Task.CompletedTask;
         public Task<GameTicket?> IssueGameTicketAsync(string sessionToken, int worldId, CancellationToken ct) => Task.FromResult<GameTicket?>(null);

@@ -1055,13 +1055,15 @@ public sealed class GameData
     public IEnumerable<int> SpawnMaps => npcs.Maps.Keys.Select(k => int.Parse(k, System.Globalization.CultureInfo.InvariantCulture));
 
     /// <summary>
-    /// NpcData templates the client usually will not open map-event step talk on (Companion relationship / function, or aggressive monsters).
+    /// NpcData templates the client usually will not open map-event step talk on (Companion relationship / function,
+    /// aggressive monsters, or HeroMonster / NormalMonster rows used as CloseNpc targets such as Illusion Sanctum Gauss).
     /// </summary>
     public bool MapEventAskNpcNeedsProximityFallback(int npcId) =>
         npcs.Templates.TryGetValue(npcId.ToString(System.Globalization.CultureInfo.InvariantCulture), out var t)
         && (t.Relationship == 13
             || string.Equals(t.Function, "Companion", StringComparison.OrdinalIgnoreCase)
-            || t.Aggressive && t.Relationship is 6 or 11 or 12);
+            || t.Aggressive && t.Relationship is 6 or 11 or 12
+            || t.SubType.Contains("Monster", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>An NPC the server places itself (no MapData spawn), from its template: null when the template is unknown.</summary>
     public NpcSpawn? NpcFromTemplate(int npcId, string name, double[] position, double yaw) =>

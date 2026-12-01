@@ -63,4 +63,23 @@ public sealed class NcGuardBuiltinResponsesTests
         Assert.True(NcGuardBuiltinResponses.TryReply("sdk.gpa.ncsoft.com", "POST", "/api/device/data", out var builtin, out _));
         Assert.NotEmpty(builtin);
     }
+
+    [Theory]
+    [InlineData("lime-frankfurt-p4-api.plaync.com", "/gameClient/presence/heartbeat")]
+    [InlineData("lime-tokyo-p4-api.plaync.com", "/v1/ping")]
+    public void Lime_plaync_api_posts_return_base_response_json(string host, string path)
+    {
+        Assert.True(NcGuardBuiltinResponses.IsLimePlayncApiHost(host));
+        Assert.True(NcGuardBuiltinResponses.TryReply(host, "POST", path, out var body, out var type));
+        Assert.Equal("application/json", type);
+        using var doc = JsonDocument.Parse(body);
+        Assert.Equal(0, doc.RootElement.GetProperty("error").GetInt32());
+    }
+
+    [Fact]
+    public void Lime_plaync_api_host_matcher_rejects_unrelated_domains()
+    {
+        Assert.False(NcGuardBuiltinResponses.IsLimePlayncApiHost("sdk.gpa.ncsoft.com"));
+        Assert.False(NcGuardBuiltinResponses.IsLimePlayncApiHost("aion2.plaync.com"));
+    }
 }

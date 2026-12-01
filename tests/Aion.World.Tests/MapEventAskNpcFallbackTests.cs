@@ -14,6 +14,7 @@ public sealed class MapEventAskNpcFallbackTests
         var data = GameData.Embedded;
         Assert.True(data.MapEventAskNpcNeedsProximityFallback(2950867));   // N_D_Starter_HQ001_Elvida, Companion rel 13
         Assert.False(data.MapEventAskNpcNeedsProximityFallback(2951076)); // N_D0_Q_Stellan_01, quest citizen
+        Assert.True(data.MapEventAskNpcNeedsProximityFallback(2701399));  // M_Dungeon_L_0004_Gauss_01 (BossMonster CloseNpc)
     }
 
     [Fact]

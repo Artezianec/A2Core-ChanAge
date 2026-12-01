@@ -5,7 +5,6 @@ using Xunit;
 
 namespace Aion.Protocol.Tests;
 
-[Collection(nameof(ProtocolWireIsolationCollection))]
 public sealed class Official2013NpcAppearWireTests : IDisposable
 {
     readonly ClientProtocolSettings previous;

@@ -26,6 +26,7 @@ static class DnsInject
 
     public static void Log(string message)
     {
+        LauncherDiagnostics.Write("redirect", message);
         try
         {
             File.AppendAllText(Path.Combine(LauncherSettings.Folder, "redirect.log"),

@@ -42,6 +42,22 @@ public static class RedirectMap
     }
 }
 
+/// <summary>Whether Play includes official config/login hostnames in redirects, not only the six NCGuard hosts.</summary>
+public static class RedirectHostSelection
+{
+    /// <summary>
+    /// Private 2.0.9 clients keep the historic default (six hosts) unless launcher.json sets
+    /// <c>redirectConfigHosts</c>. Steam copies auto-enable config hosts because patched clients
+    /// reach mobileappconfig*/api.g.nc.com over TLS and ignore GamePlatform.ini alone.
+    /// </summary>
+    public static bool IncludeConfigHosts(ClientVersion version, LauncherConfig config)
+    {
+        if (config.RedirectConfigHosts == false) return false;
+        if (config.RedirectConfigHosts == true) return true;
+        return version.IsSteam;
+    }
+}
+
 /// <summary>How NC hostnames are pointed at the private server during Play.</summary>
 public static class RedirectModeSelection
 {

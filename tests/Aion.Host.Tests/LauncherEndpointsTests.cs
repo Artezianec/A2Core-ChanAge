@@ -45,9 +45,10 @@ public sealed class LauncherEndpointsTests : IAsyncDisposable
         Assert.Equal(("Test Realm", "203.0.113.5", 8087), (root.GetProperty("name").GetString(), root.GetProperty("serverAddress").GetString(), root.GetProperty("bootstrapPort").GetInt32()));
         Assert.Equal(JsonValueKind.Null, root.GetProperty("savedDirSuffix").ValueKind);
         var versions = root.GetProperty("clientVersions").EnumerateArray().ToList();
-        Assert.Equal(["private", "steam"], versions.Select(v => v.GetProperty("kind").GetString()));
+        Assert.Equal(["private", "steam", "steam"], versions.Select(v => v.GetProperty("kind").GetString()));
         Assert.Equal(endpoints.Fingerprint, versions[0].GetProperty("build").GetString());
-        Assert.Equal("steam-latest", versions[1].GetProperty("id").GetString());
+        Assert.Equal("2.0.13", versions[1].GetProperty("id").GetString());
+        Assert.Equal("steam-latest", versions[2].GetProperty("id").GetString());
 
         using var build = JsonDocument.Parse(await client.GetStringAsync("/api/launcher/builds/" + endpoints.Fingerprint.ToUpperInvariant()));
         Assert.Equal(endpoints.Fingerprint, LauncherEndpoints.ComputeFingerprint(build.RootElement.GetProperty("files")));

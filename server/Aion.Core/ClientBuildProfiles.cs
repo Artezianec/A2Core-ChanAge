@@ -9,8 +9,8 @@ namespace Aion.Core;
 /// </summary>
 public static class ClientBuildProfiles
 {
-    public const string DefaultVersionId = "2.0.9.0";
-    public const string ExperimentalVersionId = "2.0.13";
+    public const string DefaultVersionId = "2.0.13";
+    public const string LegacyVersionId = "2.0.9.0";
 
     public sealed record DumperOffsets(
         [property: JsonPropertyName("FNamePool")] string? FNamePool,

@@ -70,7 +70,7 @@ foreach (var bad in new[] { config with { ServerAddress = "example.com" }, confi
 }
 
 // ---------- Client versions ----------
-Check(ClientVersions.Selected(config).Id == ClientVersion.DefaultId && !ClientVersions.Selected(config).IsSteam, "default client version is 2.0.9.0");
+Check(ClientVersions.Selected(config).Id == ClientVersion.DefaultId && ClientVersions.Selected(config).IsSteam, "default client version is 2.0.13 (Steam)");
 Check(ClientVersions.Selected(config with { SelectedClientVersion = "steam-latest" }).IsSteam, "steam version selectable");
         Check(ClientVersions.Selected(config, "2.0.6.0").Id == ClientVersion.DefaultId, "legacy 2.0.6.0 alias resolves");
 Check(ClientVersions.Selected(config with { SelectedClientVersion = "nope" }).Id == ClientVersion.DefaultId, "unknown selection falls back");
@@ -242,6 +242,8 @@ Check(GamePlatformIni.PathFor(@"C:\L", "A2CorePrivate").Replace('\\', '/').EndsW
 Check(GamePlatformIni.DefaultPathFor(@"C:\L").Replace('\\', '/').EndsWith("AION2/Saved/Config/Windows/GamePlatform.ini"), "default unsuffixed Saved folder");
 Check(config.WriteDefaultSavedIniEnabled && !(config with { WriteDefaultSavedIni = false }).WriteDefaultSavedIniEnabled, "writeDefaultSavedIni defaults on");
 Check(!config.RedirectConfigHostsEnabled && (config with { RedirectConfigHosts = true }).RedirectConfigHostsEnabled, "redirectConfigHosts defaults off");
+Check(!RedirectHostSelection.IncludeConfigHosts(ClientVersions.Selected(config), config), "private client keeps six-host redirect default");
+Check(RedirectHostSelection.IncludeConfigHosts(ClientVersions.Selected(config, "steam-latest"), config), "Steam client auto-includes config/login hosts");
 
 // ---------- Hosts ----------
 var server = IPAddress.Parse("203.0.113.5");

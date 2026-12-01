@@ -1162,12 +1162,17 @@ public static class GamePackets
     public static byte[] UpdateGroggyInfoBreak(int key) =>
         PacketWriter.Opcode(0xe005).Varint(key).U8(0).U8(3).U8(2).ToArray();
 
-    /// <summary>0xe002 GroupRequestProgressed_NT (dev 0x3b01 + 0xa501).</summary>
+    /// <summary>0xe002 GroupRequestProgressed_NT (dev 0x3b01 + 0xa501), or 2.0.13 cutscene event ack when <see cref="Official2013Packets.Active"/>.</summary>
     public static byte[] GroupRequestProgressed(long groupKey, int charKey) =>
-        PacketWriter.Opcode(0xe002).I64(groupKey).Varint(charKey).ToArray();
+        UseOfficial2013Wire
+            ? Official2013Packets.CutsceneEventProgressed((uint)groupKey, charKey)
+            : PacketWriter.Opcode(0xe002).I64(groupKey).Varint(charKey).ToArray();
 
-    /// <summary>0xe004 GroupRequestComplete_NT (dev 0x3b03 + 0xa501).</summary>
-    public static byte[] GroupRequestComplete(long groupKey) => PacketWriter.Opcode(0xe004).I64(groupKey).ToArray();
+    /// <summary>0xe004 GroupRequestComplete_NT (dev 0x3b03 + 0xa501), or 2.0.13 cutscene closed when <see cref="Official2013Packets.Active"/>.</summary>
+    public static byte[] GroupRequestComplete(long groupKey) =>
+        UseOfficial2013Wire
+            ? Official2013Packets.CutsceneEventComplete((uint)groupKey)
+            : PacketWriter.Opcode(0xe004).I64(groupKey).ToArray();
 
     public static int HeadingU16(double degrees) => (int)Math.Round(PyMod(degrees, 360) / 360 * 65536) & 0xFFFF;
 
@@ -1517,6 +1522,8 @@ public static class GamePackets
     public static byte[] EventFunc(byte action, string value, int memberCount = 0, string second = "", long groupReqKey = 0) =>
         PacketWriter.Opcode(0x8d15).U8(0).U8(action).String(value).String(second).I64(groupReqKey).I32(memberCount).U8(0).ToArray();
 
+    static bool UseOfficial2013Wire => Official2013Packets.Active;
+
     /// <summary>
     /// StartFocusCamera (45): the camera actor and the NPC talk shown with it (OBSERVED 2026-10-19: Dungeon_0005_FocusCamera_1 with
     /// Talk_Dungeon_0005_04 in the second string; C_L0_Starter_HQ002_Camera_01 with none, 44 ms before the Dredgion vessel spawned).
@@ -1530,7 +1537,9 @@ public static class GamePackets
     /// as the u16 of every observed result.
     /// </summary>
     public static byte[] CutsceneCompleteReply(string cutscene, long groupKey, int result = 0) =>
-        PacketWriter.Opcode(0xe335).U16(result).String(cutscene).I64(groupKey).ToArray();
+        UseOfficial2013Wire
+            ? Official2013Packets.CutsceneCompleteReply(cutscene, (uint)groupKey, result)
+            : PacketWriter.Opcode(0xe335).U16(result).String(cutscene).I64(groupKey).ToArray();
 
     /// <summary>EEventFuncAction values the server sends.</summary>
     public const byte FuncCutscene = 9, FuncShowNote = 15, FuncShowMessage = 16, FuncPlayNpcTalk = 19, FuncFocusCamera = 45, FuncShowGuide = 46;
@@ -1542,13 +1551,17 @@ public static class GamePackets
     /// dungeon's 1293). OBSERVED in the 2026-10-19 recording.
     /// </summary>
     public static byte[] Cutscene(string name, bool wait = true, long groupReqKey = 0) =>
-        EventFunc(FuncCutscene, name, wait ? 1 : 0, groupReqKey: groupReqKey);
+        UseOfficial2013Wire
+            ? Official2013Packets.Cutscene(name, (uint)groupReqKey, wait)
+            : EventFunc(FuncCutscene, name, wait ? 1 : 0, groupReqKey: groupReqKey);
 
     /// <summary>A caption played by name (NpcTalk.dat Name, ENpcTalkType Caption). OBSERVED.</summary>
-    public static byte[] Caption(string talk) => EventFunc(FuncPlayNpcTalk, talk, 1);
+    public static byte[] Caption(string talk, bool talkVariant = false) =>
+        UseOfficial2013Wire ? Official2013Packets.Talk(talk, talkVariant) : EventFunc(FuncPlayNpcTalk, talk, 1);
 
     /// <summary>A guide (tutorial popup) by name. OBSERVED once (Tutorial_UI_SkillLevelUp).</summary>
-    public static byte[] Guide(string guide) => EventFunc(FuncShowGuide, guide);
+    public static byte[] Guide(string guide) =>
+        UseOfficial2013Wire ? Official2013Packets.Tutorial(guide) : EventFunc(FuncShowGuide, guide);
 
     /// <summary>A note (NoteData.dat Name: a letter or book the player reads and closes) by name. CANDIDATE: the caption's layout with ShowNote.</summary>
     public static byte[] Note(string note) => EventFunc(FuncShowNote, note, 1);
