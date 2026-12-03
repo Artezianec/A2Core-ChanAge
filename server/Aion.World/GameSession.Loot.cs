@@ -152,7 +152,11 @@ public sealed partial class GameSession
                 && (position is not { } p || (p.X - drop.At.X) * (p.X - drop.At.X) + (p.Y - drop.At.Y) * (p.Y - drop.At.Y) <= LootRange * LootRange)
                 && CanPickupDrop(drop);
             if (ok) taken.Add(drop!);
-            else replies.Add(LootPackets.LootReply(1, uid, auto));
+            else
+            {
+                Note($"loot_rejected: uid={uid} has={drops.ContainsKey(uid)} dead={dead} auto={auto}");
+                replies.Add(LootPackets.LootReply(1, uid, auto));
+            }
         }
         if (taken.Count == 0) return replies;
         if (Store is { } store && CharacterId is { } character)
@@ -160,19 +164,67 @@ public sealed partial class GameSession
             var granted = await Stored(async () => await store.GrantLootAsync(character, taken.Select(d => (d.ItemId, d.Count)).ToList(), ct) ? [[]] : []);
             if (granted.Count == 0) return [.. replies, .. taken.Select(d => LootPackets.LootReply(1, d.Uid, auto))];
         }
+        Note($"loot_taken: items=[{string.Join(',', taken.Select(d => d.ItemId))}] invChanges={taken.Count(d => d.ItemId is not KinaItemId)}");
         foreach (var d in taken)
         {
             drops.Remove(d.Uid);
             RemoveSharedDrop(d.Uid);
         }
-        replies.AddRange(taken.Select(d => LootPackets.LootReply(0, d.Uid, auto)));
         var removed = taken.Select(d => (d.Key, d.Uid, (long)(selected?.WireId ?? playerKey), auto)).ToList();
-        replies.AddRange(LootPackets.DropsRemovedPackets(removed));
         BroadcastDropRemoved(removed);
-        var inventory = await InventoryChangesAsync(ct, IncreaseDropItemGet, 0);
+
+        var soulDrops = WireContext.Current == WireVersion.V213
+            ? taken.Where(d => IsSoulAutoUse(d.ItemId)).ToList()
+            : [];
+        if (soulDrops.Count > 0 && Store is { } soulStore && CharacterId is { } soulChar)
+        {
+            // Official 2.0.13 (#1131 -> #1134 -> #1135 -> #1146 -> #1150):
+            // Soul drops go through EItemContainerType::kAutoUseItem (4), never kInventory (0),
+            // emit Add(kAutoUseItem) before 0x5621/0x561f, then 0x900d/0x9011 (no 0x5616), then Remove(kAutoUseItem, kAutoUseItem=38).
+            var soulKeys = soulDrops.Select(d => d.Uid).ToHashSet();
+            var soulEntries = soulDrops.Select(d => (d.Uid, d.ItemId, d.Count)).ToList();
+            foreach (var (autoKey, itemId, count) in soulEntries)
+            {
+                var autoItem = new InventoryItem(autoKey, itemId, count, AutoUseContainer, 0);
+                replies.Add(GamePackets.ItemModificationList([new ItemModification(0, autoItem, Increase: IncreaseDropItemGet)]));
+            }
+            replies.AddRange(taken.Select(d => LootPackets.LootReply(0, d.Uid, auto)));
+            replies.AddRange(LootPackets.DropsRemovedPackets(removed));
+            // Load inventory so storedItems has the granted soul stacks; only emit kInventory 0x561b for non-soul items.
+            var loaded = await LoadInventoryAsync(soulStore, soulChar, ct);
+            var bagChanges = new List<ItemModification>();
+            var bagGained = new List<(int ItemId, long Count)>();
+            foreach (var item in loaded)
+            {
+                // Only the granted soul stacks are auto-used (kAutoUseItem); other stacks of the same template keep their kInventory change.
+                if (soulKeys.Contains(item.Key)) continue;
+                if (!inventory.TryGetValue(item.Key, out var before))
+                {
+                    bagChanges.Add(new ItemModification(0, item, Increase: IncreaseDropItemGet));
+                    bagGained.Add((item.ItemId, item.Count));
+                }
+                else if (!before.WireSameAs(item))
+                {
+                    bagChanges.Add(new ItemModification(1, item, Increase: (byte)(item.Count > before.Count ? IncreaseDropItemGet : 0)));
+                    if (item.Count > before.Count) bagGained.Add((item.ItemId, item.Count - before.Count));
+                }
+            }
+            if (bagChanges.Count > 0) replies.Add(GamePackets.ItemModificationList(bagChanges));
+            if (bagGained.Count > 0) replies.AddRange(AchieveItemsGained(bagGained));
+            Remember(loaded);
+            replies.AddRange(await AutoUseSoulDropsV213Async(soulEntries, now, ct));
+            var otherIds = taken.Where(d => !soulKeys.Contains(d.Uid)).Select(d => d.ItemId).ToList();
+            if (otherIds.Count > 0) replies.AddRange(await AutoUseAcquiredItemsAsync(otherIds, now, ct));
+            replies.AddRange(KinaLootStatus(taken.Where(d => d.ItemId == KinaItemId).Sum(d => d.Count), now));
+            return replies;
+        }
+
+        replies.AddRange(taken.Select(d => LootPackets.LootReply(0, d.Uid, auto)));
+        replies.AddRange(LootPackets.DropsRemovedPackets(removed));
+        var inventoryChanges = await InventoryChangesAsync(ct, IncreaseDropItemGet, 0);
         var autoUse = await AutoUseAcquiredItemsAsync(taken.Select(d => d.ItemId), now, ct);
         // Official solo pickup order after 0x5621: 0x561f, 0x561b, then 0x5616 when auto-use applies.
-        replies.AddRange(inventory);
+        replies.AddRange(inventoryChanges);
         replies.AddRange(autoUse);
         replies.AddRange(KinaLootStatus(taken.Where(d => d.ItemId == KinaItemId).Sum(d => d.Count), now));
         return replies;

@@ -132,6 +132,15 @@ public sealed class DeadshotChargingTests
     }
 
     [Fact]
+    public void Hold_charge_classifies_deadshot_but_not_the_equal_ratio_debilitating_mark()
+    {
+        const int debilitatingMark = 17_080_000;
+        var data = GameSessionTestHelpers.LiveGameData;
+        Assert.True(GameSession.HasHoldChargeStagesForTests(data.Skill(Deadshot)!));
+        Assert.False(GameSession.HasHoldChargeStagesForTests(data.Skill(debilitatingMark)!));
+    }
+
+    [Fact]
     public void Skill_charging_start_notify_deadshot_charging_act_id_is_projectile_row()
     {
         var actId = GameSession.CastArea(GameSessionTestHelpers.LiveGameData, Deadshot)!.ProjectileFor(0);

@@ -17,7 +17,13 @@ public sealed partial class GameSession
     public IReadOnlyCollection<int> SeenNpcs => seenNpcs;
 
     // Shared maps accrue extra runtime target keys (summons, staff NPCs, …); only catalog spawns decide streaming.
-    bool StreamsNpcs => InWorld && data.Spawns(worldMap).Count > StreamNpcsAbove;
+    // 2.0.13 streams by distance on every map: the client drops out-of-range 0x3641 appears, so a small map that sent all at entry leaves far quest NPCs invisible.
+    bool StreamsNpcs => InWorld && (WireContext.Current == WireVersion.V213
+        ? targets is { Count: > 0 }
+        : data.Spawns(worldMap).Count > StreamNpcsAbove);
+
+    /// <summary>On 2.0.13 quest-forced NPCs are not held in view by this rule (the client drops far appears; distance streaming covers them).</summary>
+    bool ForceStreamQuestNpc(Target t) => WireContext.Current != WireVersion.V213 && QuestForcesNpcStream(t);
 
     bool QuestForcesNpcStream(Target t) =>
         questLog?.OpenKillNpcIds().Contains(t.NpcId) == true && !t.Dead
@@ -38,7 +44,7 @@ public sealed partial class GameSession
                 .SelectMany(t => StaggerGaugeCombat.NpcAppearPackets(QuestGatedAppear(Grounded(t)), t)).ToList();
         }
         var replies = NpcVisibility(at);
-        foreach (var t in targets.Values.Where(t => !t.CorpseRemoved && QuestForcesNpcStream(t) && !seenNpcs.Contains(t.Key)))
+        foreach (var t in targets.Values.Where(t => !t.CorpseRemoved && ForceStreamQuestNpc(t) && !seenNpcs.Contains(t.Key)))
         {
             seenNpcs.Add(t.Key);
             replies.AddRange(StaggerGaugeCombat.NpcAppearPackets(QuestGatedAppear(Grounded(t)), t));
@@ -86,11 +92,11 @@ public sealed partial class GameSession
             else if (seen && d2 > NpcForgetRange * NpcForgetRange)
             {
                 // Quest objectives keep their NPCs streamed until done (kill credit, talk, layer entry on big maps).
-                if (QuestForcesNpcStream(t)) continue;
+                if (ForceStreamQuestNpc(t)) continue;
                 seenNpcs.Remove(t.Key);
                 replies.Add(GamePackets.Death(t.Key, GamePackets.DespawnOutOfView));
             }
-            else if (!seen && !t.CorpseRemoved && QuestForcesNpcStream(t))
+            else if (!seen && !t.CorpseRemoved && ForceStreamQuestNpc(t))
             {
                 seenNpcs.Add(t.Key);
                 replies.AddRange(StaggerGaugeCombat.NpcAppearPackets(QuestGatedAppear(Grounded(t)), t));

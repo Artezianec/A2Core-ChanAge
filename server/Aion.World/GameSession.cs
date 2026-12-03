@@ -210,6 +210,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     /// <summary>2.0.13 only: ticks must not send 0x3634 until the client finishes loading (0x6AF4 or 0x3622 after 0x3621).</summary>
     bool v213AwaitingLoadComplete;
     bool V213BlockPrematureEnvSpawns => ProtocolWireProfile.Uses2013GameWire && v213AwaitingLoadComplete;
+    internal bool V213BlockPrematureEnvSpawnsForTests => V213BlockPrematureEnvSpawns;
     bool sprinting;
     /// <summary>Sitting (CharRestStart_RQ 0x3747 until CharRestStop_RQ 0x374a, a move or combat); recovery is <see cref="RestRegenFactor"/> times faster.</summary>
     public bool Resting { get; private set; }
@@ -1980,6 +1981,12 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         // A map load in the world (teleport, revive) keeps HP/MP (it used to be a full heal); the
         // first entry after a selection starts full.
         var fresh = resources is null;
+        // 2.0.13: the first entry is also a load; env objects and Kibelisks wait for 0x6AF4 LoadComplete_RQ (see V213BlockPrematureEnvSpawns).
+        if (fresh && ProtocolWireProfile.Uses2013GameWire)
+        {
+            v213AwaitingLoadComplete = true;
+            ResetKibeliskStreaming();
+        }
         resources = fresh ? new Resources(playerKey) : resources!;
         RefreshStats();
         if (fresh) (resources.Hp, resources.Mp, resources.Ap) = (resources.HpMax, resources.MpMax, resources.ApMax);
@@ -2241,7 +2248,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         if (fresh && selected is { } loginWho && Store is { } loginStore)
             selected = await loginStore.RecordLoginAsync(loginWho, now, ct) ?? loginWho;
         if (fresh) replies.AddRange(await AutoUsePendingItemsAsync(now, ct));
-        if (SendEnvObjectSpawnsAfterLoad)
+        // A reload (teleport, layer move) resends its env objects here; a fresh entry keeps them held until 0x6AF4 LoadComplete_RQ.
+        if (!fresh && SendEnvObjectSpawnsAfterLoad)
         {
             v213AwaitingLoadComplete = false;
             replies.AddRange(EnvObjectSpawnsAfterLoadV13(at, now));
@@ -2549,6 +2557,10 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
                     resources!.Update(),
                     GamePackets.SkillStart(started, actionUid, request.Yaw, request.Location, playerKey, actorKey: playerKey, cooldown: cooldown),
                 ];
+                // 2.0.13: standing dodge must still emit 0x3806 SkillEnd_NT (~200 ms later, OBSERVED ingame-1 #675/#688),
+                // otherwise the client stays stuck in skill state and refuses mounting ("cannot mount in current state").
+                if (WireContext.Current == WireVersion.V213)
+                    dodgeAbnormalOff = (0, started, (byte)actionUid, now + DodgeAbnormalOffMs, true);
                 return Finish(bisect);
             }
             var endAt = now + (variant == 5 ? DodgeLateEndMs : DodgeAbnormalOffMs);
@@ -2573,7 +2585,9 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         replies.AddRange(ChainCasterAbnormalReplies(skill, now));
         replies.AddRange(ClassSelfBuffs(skill, definition!, (byte)actionUid, now));
         replies.AddRange(ChainCastReplies(skill, now));
-        replies.Add(GamePackets.RequestAck(0x383a));
+        // 2.0.13 pairs 0x383B strictly 1:1 with 0x383A (OBSERVED 66/66 in ingame-1.a2p); an unsolicited 0x383B
+        // inside CastReplies leaves the client's combat state locked on and blocks mounting ("cannot mount in current state").
+        if (WireContext.Current != WireVersion.V213) replies.Add(GamePackets.RequestAck(0x383a));
         replies.Add(CastReplyFor(request, true));
         replies.AddRange(EnterCombat(now));
         replies.Add(resources!.Update());
@@ -2999,7 +3013,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         if (mapId != worldMap) LogTeleport(mapId, at, "teleport");
         RiftTeleporting(mapId);   // GameSession.Rifts.cs: leaving the other faction's land ends a rift visit
         var ending = CancelPendingSkillCharge(sendStopReply: false);
-        BroadcastWarpLeave(effect, cutscene.Length > 0);
+        if (BroadcastWarpLeave(effect, cutscene.Length > 0) is { } warpLeave && WireContext.Current == WireVersion.V213)
+            ending.Add(warpLeave);
         // An instance layer or dungeon is a private copy (the entry set it; a staff move gets one too); elsewhere the shared map.
         var previousInstance = instanceKey;
         var leavingInstanceLayer = mapId != worldMap && IsInstanceMap(worldMap) && previousInstance != 0;
@@ -3043,7 +3058,11 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         // #14301 back 3); ours sent 1 every time. Live 2026-10-19: after a seamless layer move (reason 12) the client never
         // resumed play (no UpdateVisibleLen 0x3651, no movement) while a plain teleport worked: a repeated ticket is a suspect.
         loadTicket++;
-        if (ProtocolWireProfile.Uses2013GameWire) v213AwaitingLoadComplete = true;
+        if (ProtocolWireProfile.Uses2013GameWire)
+        {
+            v213AwaitingLoadComplete = true;
+            ResetKibeliskStreaming();
+        }
         return [.. ending, GamePackets.PrepareEnterMap(loadTicket, mapId, at, now, reason: reason, effect: effect, cutscene: cutscene)];
     }
 
@@ -3456,7 +3475,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         }
         while (posted.TryDequeue(out var item)) replies.AddRange(await item.Run(now));
         replies.AddRange(IdleReturnTick(now));
-        if (arrivalCheckDue && !reloading && position is { } arrivedAt)
+        // 2.0.13: the arrival checks wait for 0x6AF4 LoadComplete_RQ (the client drops quest triggers and env objects sent before it).
+        if (arrivalCheckDue && !reloading && !V213BlockPrematureEnvSpawns && position is { } arrivedAt)
         {
             // The arrival is a position too: event triggers, the area objectives (an EnterSubZone at the map's start: live
             // 2026-10-19 HQ1101020 completed 65 s after the arrival, at the player's first move), fog, and the quests that
@@ -3604,7 +3624,11 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
         var respawned = RespawnTargets(now);
         worldPlayer?.Map?.BroadcastAll(respawned, worldPlayer);
         replies.AddRange(Visible(respawned));
-        replies.AddRange(NpcVisibilityTick(now));
+        if (!V213BlockPrematureEnvSpawns)
+        {
+            replies.AddRange(NpcVisibilityTick(now));
+            if (position is { } kibeliskAt) replies.AddRange(SyncKibelisks(kibeliskAt, now));
+        }
         replies.AddRange(LeaveCombatIfTimedOut(now));
         // An invisible GM is not seen: NPCs neither aggro nor keep chasing.
         if (worldPlayer?.Map is { } aiMap)

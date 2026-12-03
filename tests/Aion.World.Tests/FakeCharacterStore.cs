@@ -975,6 +975,17 @@ public sealed class FakeCharacterStore : INativeCharacterStore
         return Task.FromResult<int?>(Crystals[crystalType] = Crystals.GetValueOrDefault(crystalType) + count);
     }
 
+    public Task<bool> SaveCreatureBoardAsync(Guid character, CreatureBoardRecord board, IReadOnlyDictionary<int, int> crystalCost,
+        (Guid Item, long Revision, long Count)? kina, CancellationToken ct)
+    {
+        foreach (var (type, amount) in crystalCost)
+            if (Crystals.GetValueOrDefault(type) < amount) return Task.FromResult(false);
+        if (kina is { } k && !Consume(k.Item, k.Revision, (int)k.Count)) return Task.FromResult(false);
+        foreach (var (type, amount) in crystalCost)
+            Crystals[type] = Crystals.GetValueOrDefault(type) - amount;
+        return Task.FromResult(true);
+    }
+
     public Task<RideRecord?> AddRideSoulsAsync(Guid character, Guid item, long revision, int rideId, int souls, CancellationToken ct, int consumeItems = 1)
     {
         if (rideId <= 0 || souls < 1 || (consumeItems > 0 && !Consume(item, revision, consumeItems))) return Task.FromResult<RideRecord?>(null);

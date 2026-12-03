@@ -71,18 +71,34 @@ public sealed partial class GameSession
             Enumerable.Range(p.Value.Count, Math.Max(0, open - p.Value.Count)).Select(i => new BoardSlot((byte)i, 0, 0, 0))).ToList()) };
     }
 
-    /// <summary>Board exp for a ride of a type: level-ups open slots; stored; 0x901c when the level changed.</summary>
-    async Task<List<byte[]>> AddBoardExpAsync(int type, int exp, CancellationToken ct)
+    /// <summary>
+    /// Genus Insight Analyze EXP per rolled slot (CANDIDATE: 100 EXP/slot; ref: https://petgenus.com/aion-2-pet-calculator/
+    /// from raidrelay.com Global snapshot 2026-11-17; matches boxes.json ride_board_exp 500/250/250 and 250,000 total NeedExp;
+    /// pending official &lt;Lv10 0x9017/0x9018 capture).
+    /// </summary>
+    internal const int AnalyzeExpPerSlot = 100;
+
+    static CreatureBoard ApplyBoardExp(CreatureBoard board, int exp)
     {
-        if (exp <= 0 || !boards.TryGetValue((byte)type, out var board)) return [];
+        var maxLevel = Boxes.CreatureMaxLevel(board.Type);
+        if (board.Level >= maxLevel) return WithOpenSlots(board with { Level = maxLevel, Exp = 0 });
+        if (exp <= 0) return board;
         var level = board.Level;
         var total = board.Exp + exp;
-        while (level < Boxes.CreatureMaxLevel(type) && Boxes.CreatureLevel(type, level) is { NeedExp: > 0 } row && total >= row.NeedExp)
+        while (level < maxLevel && Boxes.CreatureLevel(board.Type, level) is { NeedExp: > 0 } row && total >= row.NeedExp)
         {
             total -= row.NeedExp;
             level++;
         }
-        var updated = WithOpenSlots(board with { Level = level, Exp = total });
+        if (level >= maxLevel) total = 0;
+        return WithOpenSlots(board with { Level = level, Exp = total });
+    }
+
+    /// <summary>Board exp for a ride of a type: level-ups open slots; stored; 0x901c when the level changed.</summary>
+    async Task<List<byte[]>> AddBoardExpAsync(int type, int exp, CancellationToken ct)
+    {
+        if (exp <= 0 || !boards.TryGetValue((byte)type, out var board)) return [];
+        var updated = ApplyBoardExp(board, exp);
         if (!await SaveBoardAsync(updated, new Dictionary<int, int>(), null, ct)) return [];
         if (updated.Level == board.Level) return [];
         var ctype = CreatureTypeNames.FirstOrDefault(p => p.Value == type).Key ?? "";
@@ -114,12 +130,18 @@ public sealed partial class GameSession
         if (!boards.TryGetValue(type, out var board) || Boxes.CreatureSlots(type) is not { } rule || !board.Panels.TryGetValue(panel, out var slots))
             return [RidePackets.BoardRollReply(1, type, panel, [], 0, 0)];
         List<byte[]> Fail() => [RidePackets.BoardRollReply(1, type, panel, [], board.Level, board.Exp)];
-        var chosen = slots.Where(s => targets.Contains(s.Index) && !s.Locked).ToList();
-        if (chosen.Count == 0) return Fail();
-        // Cost: the roll plus the lock cost for the locked slots of the panel.
+        var chosen = targets.Count > 0
+            ? slots.Where(s => targets.Contains(s.Index) && !s.Locked).ToList()
+            : slots.Where(s => !s.Locked).ToList();
+        if (chosen.Count == 0)
+        {
+            Note($"board_roll_refused: type={type} panel={panel} reason=no_chosen targets=[{string.Join(',', targets)}] slots=[{string.Join(',', slots.Select(s => s.Index))}]");
+            return Fail();
+        }
+        // Cost: the roll per chosen slot (official 2.0.13: 9 slots = 36 crystals and 9,000 Kina, ingame capture #3436/#3608) plus the lock cost for the locked slots of the panel.
         var locked = slots.Count(s => s.Locked);
-        var crystalsNeeded = rule.Count + (locked > 0 && locked <= rule.Lock.Length ? rule.Lock[locked - 1] : 0);
-        var gold = (long)rule.Gold + (locked > 0 && locked <= rule.LockGold.Length ? rule.LockGold[locked - 1] : 0);
+        var crystalsNeeded = rule.Count * chosen.Count + (locked > 0 && locked <= rule.Lock.Length ? rule.Lock[locked - 1] : 0);
+        var gold = (long)rule.Gold * chosen.Count + (locked > 0 && locked <= rule.LockGold.Length ? rule.LockGold[locked - 1] : 0);
         var cost = new Dictionary<int, int>();
         var rest = crystalsNeeded;
         foreach (var crystal in rule.Crystals.Where(c => c > 0).Distinct())
@@ -129,7 +151,11 @@ public sealed partial class GameSession
             rest -= take;
         }
         var kina = storedItems.Values.Where(i => i.TemplateId == KinaItemId && i.Location == "bag").OrderByDescending(i => i.Quantity).FirstOrDefault();
-        if (rest > 0 || gold > 0 && (kina is null || kina.Quantity < gold)) return Fail();
+        if (rest > 0 || gold > 0 && (kina is null || kina.Quantity < gold))
+        {
+            Note($"board_roll_refused: type={type} panel={panel} reason=cost missingCrystals={rest} goldNeed={gold} kinaHave={kina?.Quantity ?? 0}");
+            return Fail();
+        }
         var odds = Boxes.CreatureLevel(type, board.Level)?.Odds ?? [10_000, 0, 0, 0, 0, 0];
         var rolled = new List<BoardSlot>();
         foreach (var slot in chosen)
@@ -142,13 +168,20 @@ public sealed partial class GameSession
             var option = options[Pick(options.Select((o, i) => (i, o.Prob)).ToList())];
             rolled.Add(slot with { Grade = (byte)option.Grade, StatType = option.StatId, Value = rng.Next(option.Min, Math.Max(option.Min, option.Max) + 1) });
         }
-        var updated = board with { Panels = board.Panels.ToDictionary(p => p.Key, p => p.Key != panel ? p.Value
+        var rolledBoard = board with { Panels = board.Panels.ToDictionary(p => p.Key, p => p.Key != panel ? p.Value
             : (IReadOnlyList<BoardSlot>)p.Value.Select(s => rolled.FirstOrDefault(r => r.Index == s.Index) ?? s).ToList()) };
+        var updated = ApplyBoardExp(rolledBoard, AnalyzeExpPerSlot * chosen.Count);
         if (!await SaveBoardAsync(updated, cost, gold > 0 ? (kina!.InstanceId, kina.Revision, gold) : null, ct)) return Fail();
         foreach (var (crystal, amount) in cost) crystals[crystal] -= amount;
         var replies = new List<byte[]> { RidePackets.BoardRollReply(0, type, panel, rolled, updated.Level, updated.Exp) };
         if (cost.Count > 0) replies.Add(RidePackets.CrystalsSpent(cost));
         replies.AddRange(await InventoryChangesAsync(ct, 0, DecreaseCreatureBoardRoll));
+        if (updated.Level > board.Level)
+        {
+            var ctype = CreatureTypeNames.FirstOrDefault(p => p.Value == type).Key ?? "";
+            replies.Add(RidePackets.BoardInfo(updated));
+            replies.AddRange(Emit(new AchievementEvent("VehicleCreatureBoardLevel", SetValue: updated.Level, Keys: ctype.Length > 0 ? [ctype] : null), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        }
         replies.AddRange(RefreshStats());
         return replies;
     }

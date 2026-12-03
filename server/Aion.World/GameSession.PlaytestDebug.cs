@@ -247,6 +247,7 @@ public sealed partial class GameSession
     {
         var reason = DetermineCastRefusalReason(request, skillId, definition, meetsCastRules, chainAllowed, cooldownReady, castGapOk, cost, weapons, now);
         pendingSkillCastRefusalReason = reason;
+        Note($"cast_refused: skill={skillId} target={request.TargetKey} reason={reason}");
         if (QaBot) LogQaCastRefusalDetail(request.TargetKey, reason, definition?.Name ?? skillId.ToString());
         PlaytestDebug.Action("skill_cast",
             ("skillId", skillId),

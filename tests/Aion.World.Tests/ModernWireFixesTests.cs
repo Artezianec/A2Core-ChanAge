@@ -349,4 +349,113 @@ public sealed class ModernWireFixesTests
         }
         finally { RestoreWire(previous); }
     }
+
+    [Fact]
+    public async Task V213_cast_does_not_emit_unsolicited_383b_combat_state_on_reply()
+    {
+        var session = await GameSessionTestHelpers.EnterWorldAsync(new FakeCharacterStore(Guid.NewGuid()), Now, level: 45);
+        var basicAtk = new PacketWriter().U16(GameSession.BasicAtkRq).U8(0).Varint(1).ToArray();
+
+        var previous = Pin(WireVersion.V213);
+        try
+        {
+            var replies = await session.HandleAsync(basicAtk, Now + 100);
+            Assert.Contains(replies, p => Op(p) == 0x3802);
+            Assert.DoesNotContain(replies, p => Op(p) == GameSession.CombatStateOnRs);
+        }
+        finally { WireContext.Current = previous; }
+    }
+
+    [Fact]
+    public async Task V213_standing_dodge_emits_3806_skill_end_after_dash_window()
+    {
+        var session = await GameSessionTestHelpers.EnterWorldAsync(new FakeCharacterStore(Guid.NewGuid()), Now, level: 45);
+        var dodge = new PacketWriter().U16(0x3800).U16(0).I32(11000100).U8(2).Varint(1).F32(0).Vec3(Vector3d.Zero).ToArray();
+
+        var previous = Pin(WireVersion.V213);
+        try
+        {
+            var cast = await session.HandleAsync(dodge, Now + 100);
+            Assert.Contains(cast, p => Op(p) == 0x3802);
+            var after = await session.TickAsync(Now + 100 + GameSession.DodgeAbnormalOffMs + 10);
+            Assert.Contains(after, p => Op(p) == 0x3806);
+        }
+        finally { WireContext.Current = previous; }
+    }
+
+    [Fact]
+    public async Task V213_soul_drop_routes_through_auto_use_container_and_converts_max_ride_to_crystals()
+    {
+        // 534660113 = GetVehicleSoul for ride 1209 (crystal type 3), matching official 2.0.13 ingame-1 #1131-#1150.
+        const int soulItemId = 534_660_113;
+        const int rideId = 1209;
+        var store = new FakeCharacterStore(Guid.NewGuid());
+        store.RideRows.Add(new RideRecord(rideId, 3, 0, Owned: true));
+        var session = await GameSessionTestHelpers.EnterWorldAsync(store, Now, level: 45);
+        var pos = session.Position!.Value;
+        const long dropUid = 99_001L;
+        session.RegisterGroundDrop(new GameSession.GroundDrop(33026, dropUid, soulItemId, 1, pos, pos, Now + 60_000));
+
+        var previous = Pin(WireVersion.V213);
+        try
+        {
+            var lootRq = new PacketWriter().U16(LootPackets.LootRq).Varint(1).U64(dropUid).U8(1).ToArray();
+            var replies = await session.HandleAsync(lootRq, Now + 100);
+
+            var modIdx = replies.FindIndex(p => Op(p) == 0x561B);
+            var lootRsIdx = replies.FindIndex(p => Op(p) == LootPackets.LootRs);
+            var dropRmIdx = replies.FindIndex(p => Op(p) == LootPackets.DropRemoveNt);
+            var crystalIdx = replies.FindIndex(p => Op(p) == 0x9011);
+            var lastModIdx = replies.FindLastIndex(p => Op(p) == 0x561B);
+
+            Assert.True(modIdx >= 0 && modIdx < lootRsIdx, "Add 0x561B (kAutoUseItem) must precede 0x5621");
+            Assert.True(lootRsIdx < dropRmIdx && dropRmIdx < crystalIdx && crystalIdx < lastModIdx);
+            Assert.DoesNotContain(replies, p => Op(p) == 0x5616);
+            Assert.DoesNotContain(replies, p => Op(p) == 0x900D);
+
+            // Verify Add 0x561B uses Container=4 (kAutoUseItem) and Increase=5 (kDropItemGet), Remove uses Container=4 and Decrease=38 (kAutoUseItem).
+            var addPkt = replies[modIdx];
+            var remPkt = replies[lastModIdx];
+            Assert.Equal(0, addPkt[3]);   // EItemModificationType::Add
+            Assert.Equal(4, addPkt[25]);  // EItemContainerType::kAutoUseItem
+            Assert.Equal(5, addPkt[^3]);  // EIncreaseReason::kDropItemGet
+            Assert.Equal(2, remPkt[3]);   // EItemModificationType::Remove
+            Assert.Equal(4, remPkt[25]);  // EItemContainerType::kAutoUseItem
+            Assert.Equal(38, remPkt[^2]); // EDecreaseReason::kAutoUseItem (0x26)
+        }
+        finally { WireContext.Current = previous; }
+    }
+
+    [Fact]
+    public async Task Genus_insight_roll_scales_cost_per_slot_and_grants_analyze_exp_to_level_up()
+    {
+        var store = new FakeCharacterStore(Guid.NewGuid());
+        store.Crystals[2] = 100;   // Intellect crystals
+        store.Items.Add(FakeCharacterStore.BagItem(GameSession.KinaItemId, 50_000, 0));
+        var session = await GameSessionTestHelpers.EnterWorldAsync(store, Now, level: 45);
+
+        // Lv1 board starts with 1 open slot and 0/500 EXP; 5 rolls of 1 slot = +500 EXP -> Lv2 (opens slot 2).
+        List<byte[]> last = [];
+        for (var i = 0; i < 5; i++)
+        {
+            var rq = new PacketWriter().U16(RidePackets.BoardRollRq).U8(2).U8(1).Varint(0).Bool(false).ToArray();
+            last = await session.HandleAsync(rq, Now + 100 + i);
+            Assert.Contains(last, p => Op(p) == RidePackets.BoardRollRs && BitConverter.ToUInt16(p, 2) == 0);
+        }
+
+        var board = session.Boards[2];
+        Assert.Equal(2, board.Level);
+        Assert.Equal(0, board.Exp);
+        Assert.Equal(2, board.Panels[1].Count);
+        Assert.Contains(last, p => Op(p) == RidePackets.BoardInfoNt);
+        Assert.Equal(80, store.Crystals[2]);   // 5 rolls * 1 slot * 4 crystals = 20 spent
+
+        // Next roll on Lv2 has 2 unlocked slots: costs 2 * 4 = 8 crystals and grants +200 EXP.
+        var lv2Rq = new PacketWriter().U16(RidePackets.BoardRollRq).U8(2).U8(1).Varint(0).Bool(false).ToArray();
+        var lv2Replies = await session.HandleAsync(lv2Rq, Now + 200);
+        Assert.Contains(lv2Replies, p => Op(p) == RidePackets.BoardRollRs && BitConverter.ToUInt16(p, 2) == 0);
+        Assert.Equal(2, session.Boards[2].Level);
+        Assert.Equal(200, session.Boards[2].Exp);
+        Assert.Equal(72, store.Crystals[2]);   // 80 - 8 = 72
+    }
 }
