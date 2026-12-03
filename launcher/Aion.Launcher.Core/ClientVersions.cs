@@ -20,20 +20,15 @@ public sealed record ClientVersion(
 {
     public const string PrivateKind = "private", SteamKind = "steam";
     public const string DefaultId = ClientBuildProfiles.DefaultVersionId, SteamLatestId = "steam-latest";
-    public const string ExperimentalSteamId = ClientBuildProfiles.ExperimentalVersionId;
+    public const string Legacy209Id = ClientBuildProfiles.LegacyVersionId;
     public bool IsSteam => Kind.Equals(SteamKind, StringComparison.OrdinalIgnoreCase);
 
-    public static IReadOnlyList<ClientVersion> Defaults { get; } = BuildDefaults();
-
-    static ClientVersion[] BuildDefaults()
-    {
-        var list = new List<ClientVersion> { new(DefaultId, "2.0.9.0", PrivateKind) };
-        var experimental = ClientBuildProfiles.TryGet(ExperimentalSteamId);
-        if (experimental is not null && !string.IsNullOrWhiteSpace(experimental.AesPakKeyHex))
-            list.Add(new(ExperimentalSteamId, "2.0.13 (experimental, unverified)", SteamKind));
-        list.Add(new(SteamLatestId, "Official latest (Steam)", SteamKind));
-        return [.. list];
-    }
+    public static IReadOnlyList<ClientVersion> Defaults { get; } =
+    [
+        new(DefaultId, "2.0.13 (Steam)", SteamKind),
+        new(Legacy209Id, "2.0.9.0 (legacy private build)", PrivateKind),
+        new(SteamLatestId, "Official latest (Steam)", SteamKind),
+    ];
 }
 
 public static class ClientVersions
@@ -53,7 +48,7 @@ public static class ClientVersions
                 : null);
     }
 
-    /// <summary>Kept per-server choice, else config selection, else the first (2.0.9.0).</summary>
+    /// <summary>Kept per-server choice, else config selection, else the first (default profile).</summary>
     public static ClientVersion Selected(LauncherConfig config, string? chosen = null)
     {
         var all = All(config);

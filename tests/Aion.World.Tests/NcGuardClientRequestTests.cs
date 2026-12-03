@@ -5,7 +5,6 @@ using Xunit;
 
 namespace Aion.World.Tests;
 
-[Collection(nameof(ClientProtocolIsolationCollection))]
 public sealed class NcGuardClientRequestTests : IDisposable
 {
     readonly ClientProtocolSettings previous = ClientProtocolRuntime.Current;

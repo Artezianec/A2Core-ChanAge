@@ -195,6 +195,8 @@ public sealed class StaffSessionTests : IAsyncDisposable
             Task.FromResult(token == PlayerToken || staffTokens.Contains(token) ? new VerifiedAccount(Someone) : null);
         public Task SignOutAsync(string token, CancellationToken ct) { staffTokens.Remove(token); return Task.CompletedTask; }
         public Task<bool> RegisterAsync(string username, string password, CancellationToken ct) => Task.FromResult(false);
+        public Task<Guid?> FindAccountIdByUsernameAsync(string username, CancellationToken cancellationToken = default) => Task.FromResult<Guid?>(null);
+        public Task<bool> VerifyPasswordAsync(Guid accountId, string password, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task<AccountSession?> SignInAsync(string username, string password, CancellationToken ct) => Task.FromResult<AccountSession?>(null);
         public Task<GameTicket?> IssueGameTicketAsync(string sessionToken, int worldId, CancellationToken ct) => Task.FromResult<GameTicket?>(null);
     }

@@ -5,7 +5,6 @@ using Xunit;
 namespace Aion.World.Tests;
 
 /// <summary>2.0.13 Ishalgen quest talk targets must use legacy mask 0x3641 wire and stay on their world template ids.</summary>
-[Collection(nameof(ClientProtocolIsolationCollection))]
 public sealed class IshalgenQuestNpcAppear2013Tests : IDisposable
 {
     readonly ClientProtocolSettings previous;

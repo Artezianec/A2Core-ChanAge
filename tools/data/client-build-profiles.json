@@ -1,11 +1,11 @@
 {
-  "defaultVersionId": "2.0.9.0",
+  "defaultVersionId": "2.0.13",
   "profiles": {
     "2.0.9.0": {
       "displayVersion": "2.0.9.0",
       "steamBuildId": "26262663",
       "engineVersion": "UE 5.3",
-      "pinnedDefault": true,
+      "pinnedDefault": false,
       "aesPakKeyHex": null,
       "dumperOffsets": {
         "FNamePool": null,
@@ -27,24 +27,23 @@
       },
       "protocolProfileId": "26728906",
       "protocolVerified": true,
-      "notes": "Steam build 26728906 \u2014 login/world-entry wire (handshake 0x5E58, world login 0xD456). Pak AES: local research only."
+      "notes": "Steam build 26728906 — login/world-entry wire (handshake 0x5E58, world login 0xD456). Pak AES: local research only."
     },
     "2.0.13": {
       "displayVersion": "2.0.13",
       "steamBuildId": null,
-      "steamBuildIdNote": "TODO: unknown \u2014 fill when Steam manifest / appmanifest is confirmed",
+      "steamBuildIdNote": "TODO: unknown — fill when Steam manifest / appmanifest is confirmed",
       "releasedOn": "2026-11-25",
       "engineVersion": "UE 5.3",
-      "pinnedDefault": false,
+      "pinnedDefault": true,
       "aesPakKeyHex": null,
       "dumperOffsets": {
         "FNamePool": "0x14f22d540",
         "GUObjectArray": "0x14ed729a0"
       },
       "protocolProfileId": "26262663",
-      "protocolProfileNote": "UNVERIFIED: reuses pinned 2.0.9.0 / build 26262663 opcode and wire offsets until 2.0.13 captures exist",
-      "protocolVerified": false,
-      "notes": "Pak AES key is not published in this tree; the launcher offers 2.0.13 only when aesPakKeyHex is set."
+      "protocolProfileNote": "EventFunc 0x8d15 / cutscene ack wire validated from EU Elyos capture; opcode table still shares 26262663 baseline",
+      "protocolVerified": false
     }
   }
 }

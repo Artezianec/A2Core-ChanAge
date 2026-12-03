@@ -56,8 +56,10 @@ public sealed class LauncherEndpoints(byte[] buildJson, string fingerprint)
                 ? named[..Math.Min(named.Length, 40)]
                 : protocol.VersionId;
             var versions = new List<object>();
-            if (protocol.VersionId == ClientBuildProfiles.DefaultVersionId)
-                versions.Add(new { id = version, name = version, kind = "private", build = fingerprint });
+            if (protocol.VersionId == ClientBuildProfiles.DefaultVersionId && fingerprint.Length > 0)
+                versions.Add(new { id = version, name = $"{version} (server profile)", kind = "steam", build = fingerprint });
+            else if (protocol.VersionId == ClientBuildProfiles.DefaultVersionId)
+                versions.Add(new { id = version, name = version, kind = "steam" });
             else
             {
                 var profile = ClientBuildProfiles.Get(protocol.VersionId);
@@ -71,18 +73,15 @@ public sealed class LauncherEndpoints(byte[] buildJson, string fingerprint)
             }
             if (section.GetValue<bool?>("AllowSteam") ?? true)
             {
-                if (section.GetValue<bool?>("OfferClient2013") ?? true)
+                var legacy = ClientBuildProfiles.TryGet(ClientBuildProfiles.LegacyVersionId);
+                if (legacy is not null && protocol.VersionId != legacy.DisplayVersion)
                 {
-                    var experimental = ClientBuildProfiles.TryGet(ClientBuildProfiles.ExperimentalVersionId);
-                    if (experimental is not null && !string.IsNullOrWhiteSpace(experimental.AesPakKeyHex))
+                    versions.Add(new
                     {
-                        versions.Add(new
-                        {
-                            id = ClientBuildProfiles.ExperimentalVersionId,
-                            name = $"{experimental.DisplayVersion} (experimental, unverified)",
-                            kind = "steam",
-                        });
-                    }
+                        id = legacy.DisplayVersion,
+                        name = $"{legacy.DisplayVersion} (legacy private build)",
+                        kind = "private",
+                    });
                 }
                 versions.Add(new { id = "steam-latest", name = "Official latest (Steam)", kind = "steam" });
             }

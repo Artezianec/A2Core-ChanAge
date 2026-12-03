@@ -16,10 +16,14 @@ public static class GpaOAuthTokens
     static readonly byte[] SigningKey = "aion-local-gpa-hs256-key-v1"u8.ToArray();
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = null };
 
-    public static byte[] TokenResponse(DateTimeOffset now, string? grantType)
+    public static byte[] TokenResponse(DateTimeOffset now, string? grantType, ReadOnlySpan<byte> formBody = default)
     {
         var access = CreateJwt(now, DefaultLifetimeSeconds, "access");
-        var refresh = CreateJwt(now, 86_400, "refresh");
+        var refreshFromRequest = string.Equals(grantType, "refresh_token", StringComparison.Ordinal)
+            ? ParseFormField(formBody, "refresh_token") : null;
+        var refresh = refreshFromRequest is { Length: > 0 } && LooksLikeJwt(refreshFromRequest)
+            ? refreshFromRequest
+            : CreateJwt(now, 86_400, "refresh");
         return JsonSerializer.SerializeToUtf8Bytes(new
         {
             access_token = access,
@@ -35,16 +39,21 @@ public static class GpaOAuthTokens
         && method.Equals("POST", StringComparison.OrdinalIgnoreCase)
         && path is "/authz/token" or "/authn/token";
 
-    public static string? ParseGrantType(ReadOnlySpan<byte> body)
+    public static string? ParseGrantType(ReadOnlySpan<byte> body) => ParseFormField(body, "grant_type");
+
+    static string? ParseFormField(ReadOnlySpan<byte> body, string name)
     {
         if (body.IsEmpty) return null;
+        var prefix = name + "=";
         foreach (var segment in Encoding.UTF8.GetString(body).Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
-            if (segment.StartsWith("grant_type=", StringComparison.Ordinal))
-                return Uri.UnescapeDataString(segment["grant_type=".Length..]);
+            if (segment.StartsWith(prefix, StringComparison.Ordinal))
+                return Uri.UnescapeDataString(segment[prefix.Length..]);
         }
         return null;
     }
+
+    static bool LooksLikeJwt(string token) => token.Count(c => c == '.') == 2;
 
     static string CreateJwt(DateTimeOffset now, int lifetimeSeconds, string use)
     {

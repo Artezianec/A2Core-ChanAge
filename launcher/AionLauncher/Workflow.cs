@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using Aion.Core;
 using Aion.Launcher;
 using Microsoft.Win32;
 
@@ -274,10 +275,13 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
 
     public async Task<Process> PlayAsync(SteamInstall steam, Action<string> status, IProgress<(long, long)> progress, CancellationToken ct)
     {
+        LauncherDiagnostics.Write("play", "begin");
         var version = Version;
         var folder = version.IsSteam
             ? ClientVersions.SteamFolder(version, config, steam) ?? throw new LauncherException(LauncherLoc.ErrSteamCopyMissing)
             : version.ClientPath ?? InstallFolder ?? throw new LauncherException(LauncherLoc.ErrGameNotInstalled);
+        LogPlayContext(version, folder, steam);
+        var includeConfigHosts = RedirectHostSelection.IncludeConfigHosts(version, config);
         if (Elevated.GameRunning(folder)) throw new LauncherException(LauncherLoc.ErrGameAlreadyRunning);
         GameFolder = folder;
         if (Process.GetProcessesByName("steam").Length == 0)
@@ -316,7 +320,18 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
             throw new LauncherException(LauncherLoc.ErrSteamLaunchChanged);
 
         status(LauncherLoc.StatusGettingLaunchCode);
-        var launch = await Account.AuthorizeLaunchAsync(ct);
+        AccountClient.Launch launch;
+        try
+        {
+            launch = await Account.AuthorizeLaunchAsync(ct);
+            LauncherDiagnostics.Write("launch-pairing", $"ok authorization_len={launch.Authorization.Length} redeem_url={config.BootstrapUrl(launch.Authorization)}");
+        }
+        catch (Exception error)
+        {
+            LauncherDiagnostics.Write("launch-pairing", "failed " + error.Message);
+            LauncherDiagnostics.SetRedirectResult(false, "launch pairing failed", error.Message);
+            throw;
+        }
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var bootstrapUrl = config.BootstrapUrl(launch.Authorization);
         var suffixIni = GamePlatformIni.PathFor(localAppData, config.SavedDirSuffix);
@@ -329,8 +344,16 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
         }
         else DnsInject.Log($"wrote GamePlatform.ini to {suffixIni}");
 
-        if (!version.IsSteam) ClientPatchSupport.DeployIfEnabled(folder, settings.AllowClientPatchPaks);
-        else if (settings.AllowClientPatchPaks) status(LauncherLoc.StatusPatchNotOnSteam);
+        if (!version.IsSteam)
+        {
+            LauncherDiagnostics.Write("patch", $"client_paks enabled={settings.AllowClientPatchPaks}");
+            ClientPatchSupport.DeployIfEnabled(folder, settings.AllowClientPatchPaks);
+        }
+        else if (settings.AllowClientPatchPaks)
+        {
+            LauncherDiagnostics.Write("patch", "skipped on Steam copy");
+            status(LauncherLoc.StatusPatchNotOnSteam);
+        }
 
         // A Steam copy must be started by Steam: -applaunch gives the client a fresh platform
         // ticket (-lp). The cached arguments in appinfo.vdf can be stale (the client then stops at
@@ -338,14 +361,23 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
         // before Steam starts the game; the Steam launch adds its own -saveddirsuffix=Steam.
         if (version.IsSteam)
         {
+            LauncherDiagnostics.Write("launch-path", "steam -applaunch (DNS inject not used; hosts session only)");
+            LauncherDiagnostics.Write("redirect", $"steam config_hosts={includeConfigHosts} (json={config.RedirectConfigHostsEnabled} auto=true)");
+            LauncherDiagnostics.LogHostRedirectPlan("redirect-map", config.Server, includeConfigHosts);
             status(LauncherLoc.StatusPointingHosts);
-            await EnsureHostsSessionAsync(folder, status, ct);
+            var hostsOk = await EnsureHostsSessionAsync(folder, status, includeConfigHosts, ct);
+            if (!hostsOk)
+            {
+                LauncherDiagnostics.SetRedirectResult(false, "hosts redirect skipped or not applied",
+                    LauncherDiagnostics.LastUserFacingRedirectMessage ?? LauncherLoc.ErrRedirectHostsMissing);
+            }
             status(LauncherLoc.StatusStartingGame);
             var steamExe = Path.Combine(steam.Root, "steam.exe");
             if (!File.Exists(steamExe)) throw new LauncherException(LauncherLoc.ErrSteamCopyMissing);
             var startedAt = DateTime.Now;
             var launchArgs = $"-applaunch {SteamInstall.AppId}";
             DnsInject.Log($"steam launch: \"{steamExe}\" {launchArgs}");
+            LauncherDiagnostics.Write("process", $"start steam.exe args={launchArgs} direct=false");
             Process.Start(new ProcessStartInfo(steamExe, launchArgs) { UseShellExecute = true });
             for (var attempt = 0; attempt < 240; attempt++)
             {
@@ -359,12 +391,15 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
                         if (path is not null && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
                         {
                             DnsInject.Log($"steam launch started {path}");
+                            LauncherDiagnostics.Write("process", $"game pid={process.Id} path={path} via=steam");
+                            FinalizeRedirectSummary(version.IsSteam, hostsOk, injected: false);
                             return process;
                         }
                     }
                     catch (Exception) { }
                 }
             }
+            LauncherDiagnostics.SetRedirectResult(false, "game process not detected");
             throw new LauncherException(LauncherLoc.ErrGameDidNotStart);
         }
 
@@ -376,41 +411,106 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
         var hasSavedDirSuffix = arguments.Any(a => a.Equals(expectedSuffix, StringComparison.OrdinalIgnoreCase));
         DnsInject.Log($"game command line: \"{exe}\" {string.Join(" ", arguments)}; saveddirsuffix present={hasSavedDirSuffix} expected={expectedSuffix}");
 
+        var redirectMode = RedirectModeSelection.Resolve(settings.RedirectMode, config);
+        LauncherDiagnostics.Write("redirect", $"mode={redirectMode} config_hosts={includeConfigHosts} (json={config.RedirectConfigHostsEnabled} auto={version.IsSteam}) target={config.ServerAddress}");
+        LauncherDiagnostics.LogHostRedirectPlan("redirect-map", config.Server, includeConfigHosts);
         if (RedirectModeSelection.PreferInject(settings.RedirectMode, config))
         {
-            var dllPath = DnsInject.PrepareRedirectBundle(config.Server, config.RedirectConfigHostsEnabled);
+            var dllPath = DnsInject.PrepareRedirectBundle(config.Server, includeConfigHosts);
             if (dllPath is not null)
             {
+                LauncherDiagnostics.Write("inject", $"bundle dll={dllPath}");
                 var process = DnsInject.TryStartWithInject(info, dllPath, out var injectError);
-                if (process is not null) return process;
+                if (process is not null)
+                {
+                    LauncherDiagnostics.Write("process", $"game pid={process.Id} path={exe} via=inject suspended=false");
+                    LauncherDiagnostics.SetRedirectResult(true);
+                    return process;
+                }
                 DnsInject.Log($"DNS inject failed ({injectError}); falling back to hosts session.");
+                LauncherDiagnostics.Write("inject", "failed " + (injectError ?? "unknown"));
                 status(LauncherLoc.StatusDnsInjectFailed);
             }
-            else DnsInject.Log("A2Core.Redirect.dll is missing; falling back to hosts session.");
+            else
+            {
+                DnsInject.Log("A2Core.Redirect.dll is missing; falling back to hosts session.");
+                LauncherDiagnostics.Write("inject", "dll missing");
+            }
             status(LauncherLoc.StatusDnsInjectUnavailable);
         }
+        else LauncherDiagnostics.Write("redirect", "inject disabled by mode=hosts");
 
         status(LauncherLoc.StatusPointingHosts);
-        await EnsureHostsSessionAsync(folder, status, ct);
-        return Process.Start(info) ?? throw new LauncherException(LauncherLoc.ErrGameDidNotStart);
+        var hostsApplied = await EnsureHostsSessionAsync(folder, status, includeConfigHosts, ct);
+        LauncherDiagnostics.Write("process", $"start game.exe direct=true args={string.Join(' ', arguments)}");
+        var started = Process.Start(info) ?? throw new LauncherException(LauncherLoc.ErrGameDidNotStart);
+        LauncherDiagnostics.Write("process", $"game pid={started.Id} path={exe} via=direct-exe");
+        FinalizeRedirectSummary(version.IsSteam, hostsApplied, injected: false);
+        return started;
     }
 
-    async Task EnsureHostsSessionAsync(string folder, Action<string> status, CancellationToken ct)
+    /// <returns>False when hosts redirect was skipped or never appeared in the hosts file.</returns>
+    async Task<bool> EnsureHostsSessionAsync(string folder, Action<string> status, bool includeConfigHosts, CancellationToken ct)
     {
         // The NCGuard sink owns its nine-host block while it runs (it removes it on shutdown). Adding the
         // launcher's block as well makes the sink's RestoreHosts see a changed file and abort.
-        if (HostsFile.HasNcGuardBlock(await File.ReadAllTextAsync(HostsFile.SystemPath, ct)))
+        var hostsText = await File.ReadAllTextAsync(HostsFile.SystemPath, ct);
+        if (HostsFile.HasNcGuardBlock(hostsText))
         {
             DnsInject.Log("NCGuard sink hosts block present; the launcher leaves it alone.");
-            return;
+            LauncherDiagnostics.Write("hosts", "skipped NCGuard sink owns hosts file");
+            LauncherDiagnostics.SetRedirectResult(false, "NCGuard hosts block present", LauncherLoc.ErrRedirectNcGuardHosts);
+            return false;
         }
         var helper = Elevated.Start("--hosts-session", folder, config.ServerAddress,
-            config.RedirectConfigHostsEnabled ? "config-hosts" : "noconfig-hosts")
+            includeConfigHosts ? "config-hosts" : "noconfig-hosts")
             ?? throw new LauncherException(LauncherLoc.ErrHostsCancelled);
         helper.Dispose();
-        for (var i = 0; i < 30 && !HostsFile.HasBlock(await File.ReadAllTextAsync(HostsFile.SystemPath, ct)); i++) await Task.Delay(500, ct);
-        if (!HostsFile.HasBlock(await File.ReadAllTextAsync(HostsFile.SystemPath, ct)))
+        LauncherDiagnostics.Write("hosts", $"elevated helper started for session configHosts={includeConfigHosts}");
+        for (var i = 0; i < 30 && !HostsFile.HasBlock(hostsText = await File.ReadAllTextAsync(HostsFile.SystemPath, ct)); i++)
+            await Task.Delay(500, ct);
+        hostsText = await File.ReadAllTextAsync(HostsFile.SystemPath, ct);
+        var hasBlock = HostsFile.HasBlock(hostsText);
+        LauncherDiagnostics.Write("hosts", hasBlock ? "launcher block present" : "launcher block missing after wait");
+        LauncherDiagnostics.LogHostRedirectVerify("hosts", hostsText, config.Server, includeConfigHosts);
+        if (!hasBlock)
+        {
+            LauncherDiagnostics.SetRedirectResult(false, "hosts block not added", LauncherLoc.ErrRedirectHostsMissing);
             throw new LauncherException(LauncherLoc.ErrHostsNotAdded);
+        }
+        return true;
+    }
+
+    void LogPlayContext(ClientVersion version, string folder, SteamInstall steam)
+    {
+        var exeRel = Build.Executable.Replace('/', '\\');
+        var exe = Path.Combine(folder, exeRel);
+        LauncherDiagnostics.Write("client", $"id={version.Id} kind={version.Kind} name={version.Name} path={folder}");
+        LauncherDiagnostics.Write("client", $"exe={exe} file_version={LauncherPlatform.TryReadExeFileVersion(exe) ?? "unknown"}");
+        if (steam.FindApp() is { } app)
+            LauncherDiagnostics.Write("steam", $"folder={app.Folder} manifest={app.Manifest} buildid={app.BuildId}");
+        LauncherDiagnostics.Write("server", $"address={config.ServerAddress} bootstrap_port={config.BootstrapPort} saved_suffix={config.SavedDirSuffix}");
+        LauncherDiagnostics.Write("process", LauncherPlatform.DescribeElevation());
+        if (version.IsSteam && !ClientBuildProfiles.ProtocolIsVerified(version.Id))
+            LauncherDiagnostics.Write("client", "protocol_profile=" + ClientBuildProfiles.ProtocolProfileId(version.Id)
+                + " verified=false note=immediate post-login disconnect is a known 2.0.13 server limitation (opcode capture pending), not config-host TLS rejection");
+    }
+
+    static void FinalizeRedirectSummary(bool isSteam, bool hostsOk, bool injected)
+    {
+        if (injected)
+        {
+            LauncherDiagnostics.SetRedirectResult(true);
+            return;
+        }
+        if (hostsOk)
+            LauncherDiagnostics.SetRedirectResult(true);
+        else if (isSteam)
+            LauncherDiagnostics.SetRedirectResult(false, "Steam copy: hosts redirect not active",
+                LauncherDiagnostics.LastUserFacingRedirectMessage ?? LauncherLoc.ErrRedirectSteamNoHook);
+        else
+            LauncherDiagnostics.SetRedirectResult(false, "hosts redirect not active",
+                LauncherDiagnostics.LastUserFacingRedirectMessage ?? LauncherLoc.ErrRedirectHostsMissing);
     }
 
     public async Task<BuildCheck> VerifyAllAsync(IProgress<(long, long)> progress, CancellationToken ct)

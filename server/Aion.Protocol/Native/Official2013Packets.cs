@@ -5,6 +5,7 @@ namespace Aion.Protocol.Native;
 
 /// <summary>
 /// Server-to-client wire layouts decoded from the official 2.0.13 client capture (Elyos tutorial + Dawn Legion hub).
+/// See <c>docs/research/official-2.0.13-cutscenes.md</c> and <c>docs/research/official-2.0.13-npc-dialog.md</c>.
 /// </summary>
 public static class Official2013Packets
 {
@@ -50,4 +51,5 @@ public static class Official2013Packets
     /// <summary>0x8c01 shop open notice after 0xe241 for merchants (limited-goods list empty on first open).</summary>
     public static byte[] NpcShopOpened(int npcKey, long nowMs) =>
         PacketWriter.Opcode(0x8c01).U16(0).Varint(npcKey).Varint(0).I64(nowMs).ToArray();
+
 }

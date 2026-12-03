@@ -63,6 +63,7 @@ public sealed class NcGuardSink : BackgroundService
         this.options = options = options.Hosts.Length == 0 ? options with { Hosts =
             ["bladnoch.ncsoft.com", "lagavulin.ncsoft.com", "atp-json.ncsoft.com",
              "sdk.gpa.ncsoft.com", "stun.gpa.ncsoft.com", "nccr-api.global.nc.com",
+             "lime-frankfurt-p4-api.plaync.com",
              // Official NcPlatform settings/config and login hosts: a Steam-patched client reaches
              // these directly (verified TLS), so the sink mints a certificate and accepts the SNI.
              "mobileappconfig.g.nc.com", "mobileappconfig-ncus.g.nc.com", "api.g.nc.com"] } : options;
@@ -267,6 +268,7 @@ public sealed class NcGuardSink : BackgroundService
 
     public async Task HandleAsync(HttpContext context)
     {
+        var began = DateTimeOffset.UtcNow;
         // Route by TLS SNI, like the Python sink. Host headers cannot select another host's fixture.
         var sni = context.Features.Get<ITlsHandshakeFeature>()?.HostName;
         var host = sni is not null && certificates.ContainsKey(sni) ? sni.ToLowerInvariant() : "default";
@@ -308,7 +310,8 @@ public sealed class NcGuardSink : BackgroundService
         }
         else if (GpaOAuthTokens.IsOAuthTokenPath(host, context.Request.Method, pathOnly))
         {
-            response = GpaOAuthTokens.TokenResponse(DateTimeOffset.UtcNow, GpaOAuthTokens.ParseGrantType(bytes));
+            var grantType = GpaOAuthTokens.ParseGrantType(bytes);
+            response = GpaOAuthTokens.TokenResponse(DateTimeOffset.UtcNow, grantType, bytes);
             status = 200;
             contentTypeOverride = "application/json";
         }
@@ -345,22 +348,24 @@ public sealed class NcGuardSink : BackgroundService
             }
             finally { captureLock.Release(); }
         }
+        var elapsedMs = (long)(DateTimeOffset.UtcNow - began).TotalMilliseconds;
         LogRequest(host, context.Request.Method, pathOnly, context.Request.Protocol, bytes.Length, status, response.Length,
+            elapsedMs,
             string.Equals(host, "sdk.gpa.ncsoft.com", StringComparison.OrdinalIgnoreCase) ? GpaOAuthTokens.ParseGrantType(bytes) : null);
         await Respond(context, rule, status, response, contentTypeOverride);
     }
 
-    void LogRequest(string host, string method, string path, string protocol, int requestBytes, int status, int responseBytes, string? grantType)
+    void LogRequest(string host, string method, string path, string protocol, int requestBytes, int status, int responseBytes,
+        long elapsedMs, string? grantType)
     {
         if (string.Equals(host, "sdk.gpa.ncsoft.com", StringComparison.OrdinalIgnoreCase))
-            logger.LogInformation("NCGuard GPA {Method} {Path} grant={Grant} proto={Protocol} req={RequestBytes}B -> {Status} {ResponseBytes}B",
-                method, path, grantType ?? "(none)", protocol, requestBytes, status, responseBytes);
-        else if (NcGuardBuiltinResponses.IsTrackedHost(host))
-            logger.LogInformation("NCGuard {Host} {Method} {Path} proto={Protocol} req={RequestBytes}B -> {Status} {ResponseBytes}B",
-                host, method, path, protocol, requestBytes, status, responseBytes);
+            logger.LogInformation(
+                "NCGuard sink host={Host} {Method} {Path} grant={Grant} proto={Protocol} req={RequestBytes}B status={Status} resp={ResponseBytes}B elapsedMs={ElapsedMs}",
+                host, method, path, grantType ?? "(none)", protocol, requestBytes, status, responseBytes, elapsedMs);
         else
-            logger.LogDebug("NCGuard HTTP {Host} {Method} {Path} proto={Protocol} -> {Status} {ResponseBytes}B",
-                host, method, path, protocol, status, responseBytes);
+            logger.LogInformation(
+                "NCGuard sink host={Host} {Method} {Path} proto={Protocol} req={RequestBytes}B status={Status} resp={ResponseBytes}B elapsedMs={ElapsedMs}",
+                host, method, path, protocol, requestBytes, status, responseBytes, elapsedMs);
         if (PlaytestDebug.Sink is not { Actions: true }) return;
         PlaytestDebug.Action("ncguard_http",
             ("host", host),
@@ -370,7 +375,8 @@ public sealed class NcGuardSink : BackgroundService
             ("grant_type", grantType),
             ("request_bytes", requestBytes),
             ("response_status", status),
-            ("response_bytes", responseBytes));
+            ("response_bytes", responseBytes),
+            ("elapsed_ms", elapsedMs));
     }
 
     static string PathOnly(string target)

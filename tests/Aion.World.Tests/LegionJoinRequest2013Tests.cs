@@ -5,7 +5,6 @@ using Xunit;
 
 namespace Aion.World.Tests;
 
-[Collection(nameof(ClientProtocolIsolationCollection))]
 public sealed class LegionJoinRequest2013Tests : IDisposable
 {
     readonly ClientProtocolSettings previous;

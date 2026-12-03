@@ -6,18 +6,11 @@ namespace Aion.World;
 /// </summary>
 public static class OfficialStarterHubNpcs
 {
-    static readonly IReadOnlyDictionary<int, int> Aliases = new Dictionary<int, int>
-    {
-        [2930020] = 2931044,
-    };
+    static readonly IReadOnlyDictionary<int, int> Aliases =
+        OfficialStarterSequences.Embedded.CaptureNpcTemplateAliases;
 
-    static readonly HashSet<string> TalkVariants = new(StringComparer.Ordinal)
-    {
-        "Talk_L_Starter_InstanceLayer_1_31",
-        "Talk_L_Starter_InstanceLayer_1_32",
-    };
-
-    static readonly HashSet<int> Merchants = new() { 2930643 };
+    static readonly HashSet<string> TalkVariants = new(OfficialStarterSequences.Embedded.TalkVariantNames, StringComparer.Ordinal);
+    static readonly HashSet<int> Merchants = new(OfficialStarterSequences.Embedded.HubMerchantTemplates);
 
     public static int ResolveTemplate(int templateId) => Aliases.GetValueOrDefault(templateId, templateId);
 

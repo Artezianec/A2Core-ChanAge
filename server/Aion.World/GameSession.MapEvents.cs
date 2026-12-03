@@ -12,8 +12,18 @@ namespace Aion.World;
 public sealed partial class GameSession : IMapEventHost
 {
     long nextGroupReqKey = 1;
+    readonly Dictionary<string, uint> cutsceneEventIds = new(StringComparer.Ordinal);
 
     long NextGroupReqKey() => nextGroupReqKey++;
+
+    uint AllocateCutsceneEventId(string name)
+    {
+        var id = checked((uint)nextGroupReqKey++);
+        cutsceneEventIds[name] = id;
+        return id;
+    }
+
+    uint CutsceneEventId(string name) => cutsceneEventIds.TryGetValue(name, out var id) ? id : 0;
     static MapEventTables MapEventData => MapEventTables.Embedded;
     /// <summary>Where unsupported directives and timed-out objectives are reported (the host logs them); also kept in MapEventNotes.</summary>
     public static Action<string>? MapEventLog { get; set; }
@@ -586,7 +596,12 @@ public sealed partial class GameSession : IMapEventHost
     /// <summary>After the NPC list: the map's startable events join (0x922e) and begin; a PCTeleport's arrival cutscene plays.</summary>
     List<byte[]> MapEventsStart(long now, bool resendExistingJoins = false)
     {
-        var arrival = pendingArrivalCutscene is { } cutscene ? GamePackets.Cutscene(cutscene.Name, cutscene.Wait) : null;
+        byte[]? arrival = null;
+        if (pendingArrivalCutscene is { } cutscene)
+        {
+            var id = AllocateCutsceneEventId(cutscene.Name);
+            arrival = GamePackets.Cutscene(cutscene.Name, cutscene.Wait, id);
+        }
         pendingArrivalCutscene = null;
         var started = MapEventsJoin(now, resendExistingJoins);
         if (arrival is not null) started.Insert(0, arrival);   // OBSERVED order: the cutscene, then the joins (2026-10-19)
@@ -841,11 +856,13 @@ public sealed partial class GameSession : IMapEventHost
     /// <summary>0xe334: a cutscene ended on the client; the CompleteCutscene objective naming it (own runs, or the copy owner's) is done.</summary>
     List<byte[]> MapEventCutsceneDone(string cutscene, long groupKey, long now)
     {
-        var replies = new List<byte[]> { GamePackets.CutsceneCompleteReply(cutscene, groupKey) };
-        if (groupKey != 0)
+        var eventId = CutsceneEventId(cutscene);
+        var replyKey = Aion.Core.ClientProtocolRuntime.Current.UsesOfficial2013Wire && eventId != 0 ? eventId : groupKey;
+        var replies = new List<byte[]> { GamePackets.CutsceneCompleteReply(cutscene, replyKey) };
+        if (replyKey != 0)
         {
-            replies.Add(GamePackets.GroupRequestProgressed(groupKey, playerKey));
-            replies.Add(GamePackets.GroupRequestComplete(groupKey));
+            replies.Add(GamePackets.GroupRequestProgressed(replyKey, playerKey));
+            replies.Add(GamePackets.GroupRequestComplete(replyKey));
         }
         if (CopyOwner is { } owner)
         {
@@ -1508,7 +1525,7 @@ public sealed partial class GameSession : IMapEventHost
             mapEventOut.AddRange(ai.Face(t, NpcAi.HeadingTo(t.Position, (goal.X, goal.Y)), mapEventNow));
     }
 
-    void IMapEventHost.Talk(string talk) => mapEventOut.Add(GamePackets.Caption(talk));
+    void IMapEventHost.Talk(string talk) => mapEventOut.Add(GamePackets.Caption(talk, OfficialStarterHubNpcs.IsTalkVariant(talk)));
     void IMapEventHost.ChatBubble(string spawner, string talk) => mapEventOut.Add(GamePackets.Caption(talk));
 
     void IMapEventHost.SocialAction(string spawner, int action, bool stop)
@@ -1806,7 +1823,12 @@ public sealed partial class GameSession : IMapEventHost
             instanceExitAt = null;
             move = InstanceMove(map, at, now, after, effect);
         }
-        return before.Length > 0 ? [GamePackets.Cutscene(before), .. move] : move;
+        if (before.Length > 0)
+        {
+            var id = AllocateCutsceneEventId(before);
+            return [GamePackets.Cutscene(before, groupReqKey: id), .. move];
+        }
+        return move;
     }
 
     void IMapEventHost.MapExit(string point, string mode)
@@ -1888,7 +1910,14 @@ public sealed partial class GameSession : IMapEventHost
     /// <summary>SetMapEnvSetting: 0x4002 MapEnvSetting_NT {map, [{group i32, env state u8, start time}], enter false}. CANDIDATE.</summary>
     void IMapEventHost.MapEnvSetting(int group, int state) => mapEventOut.Add(PacketWriter.Opcode(0x4002).I32(worldMap).Varint(1).I32(group).U8((byte)state).I64(mapEventNow).U8(0).ToArray());
     /// <summary>Cutscene: EventFuncAction Cutscene (9) with the sequence name; the client plays it and reports CompleteCutscene (0x9230 kind 2). CANDIDATE.</summary>
-    void IMapEventHost.Cutscene(string name) => mapEventOut.Add(GamePackets.Cutscene(name, groupReqKey: NextGroupReqKey()));
+    void IMapEventHost.Cutscene(string name)
+    {
+        var key = AllocateCutsceneEventId(name);
+        var wait = OfficialStarterSequences.Embedded.Scene(name)?.WaitClient ?? true;
+        mapEventOut.Add(GamePackets.Cutscene(name, wait, key));
+        if (Aion.Core.ClientProtocolRuntime.Current.UsesOfficial2013Wire && !wait && key != 0)
+            mapEventOut.Add(GamePackets.GroupRequestComplete(key));
+    }
     void IMapEventHost.ShowGuide(string guide) => mapEventOut.Add(GamePackets.Guide(guide));
     void IMapEventHost.FocusCamera(string camera, string talk) => mapEventOut.Add(GamePackets.FocusCamera(camera, talk));
     /// <summary>ShowNote: the note by its NoteData name (the client reads it and reports CloseNote with 0x9230 kind 2).</summary>

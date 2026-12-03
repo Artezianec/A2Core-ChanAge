@@ -343,7 +343,7 @@ public sealed partial class GameSession
 
     /// <summary>
     /// Map events pay ClearMapEvent on <see cref="IMapEventHost.DungeonClear"/> during the same request that finished the script
-    /// (step talk, cutscene report, movement into a trigger), not only on the next tick  -  live sends 0x8d10 in that batch.
+    /// (step talk, cutscene report, movement into a trigger), not only on the next tick вЂ” live sends 0x8d10 in that batch.
     /// </summary>
     async Task<List<byte[]>> WithMapEventClearsFlushedAsync(IEnumerable<byte[]> replies, CancellationToken ct)
     {
@@ -388,6 +388,9 @@ public sealed partial class GameSession
     List<byte[]> BeginNpcInteraction(int npcKey, long now)
     {
         var replies = new List<byte[]> { GamePackets.StartNpcInteractionReply(npcKey, now + 300_000) };
+        if (Aion.Core.ClientProtocolRuntime.Current.UsesOfficial2013Wire && targets?.GetValueOrDefault(npcKey) is { } merchant
+            && (Shops.IsMerchant(merchant.NpcId) || OfficialStarterHubNpcs.IsHubMerchant(merchant.NpcId)))
+            replies.Add(Official2013Packets.NpcShopOpened(npcKey, now + 100));
         if (targets?.GetValueOrDefault(npcKey) is not { } npc)
         {
             LogNpcTalkRefused(npcKey, 0, null, "unknown_npc_key");

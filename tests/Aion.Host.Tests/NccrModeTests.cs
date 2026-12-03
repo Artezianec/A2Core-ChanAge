@@ -13,7 +13,7 @@ public sealed class NccrModeTests
     [InlineData("json", NccrMode.Json)]
     [InlineData("Empty200", NccrMode.Empty200)]
     [InlineData("empty200", NccrMode.Empty200)]
-    public void ParseNccrMode_defaults_to_Json(string? value, NccrMode expected) =>
+    public void ParseNccrMode_defaults_to_NotFound(string? value, NccrMode expected) =>
         Assert.Equal(expected, PlatformBootstrapEndpoints.ParseNccrMode(value));
 
     [Fact]

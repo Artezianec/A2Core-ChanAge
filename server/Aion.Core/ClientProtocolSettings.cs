@@ -6,14 +6,14 @@ namespace Aion.Core;
 /// </summary>
 public sealed record ClientProtocolSettings
 {
-    public const string DefaultToken = "2.0.9";
+    public const string DefaultToken = "2.0.13";
 
     public required ClientProtocolKind Kind { get; init; }
     /// <summary>Launcher / profile id (<see cref="ClientBuildProfiles"/>).</summary>
     public required string VersionId { get; init; }
   public required string ProtocolProfileId { get; init; }
 
-    public static ClientProtocolSettings Default => ForKind(ClientProtocolKind.V209);
+    public static ClientProtocolSettings Default => ForKind(ClientProtocolKind.V2013);
 
     public static ClientProtocolSettings Parse(string? token)
     {
@@ -24,7 +24,7 @@ public sealed record ClientProtocolSettings
             "2.0.12" or "2.0.12.0" or "2012" or "26728906" => ClientProtocolKind.V2012,
             "2.0.13" or "2013" => ClientProtocolKind.V2013,
             "auto" => ClientProtocolKind.Auto,
-            _ => ClientProtocolKind.V209,
+            _ => ClientProtocolKind.V2013,
         };
         return ForKind(id);
     }
@@ -34,8 +34,8 @@ public sealed record ClientProtocolSettings
         ClientProtocolKind.V209 => new ClientProtocolSettings
         {
             Kind = kind,
-            VersionId = ClientBuildProfiles.DefaultVersionId,
-            ProtocolProfileId = ClientBuildProfiles.Default.ProtocolProfileId,
+            VersionId = ClientBuildProfiles.LegacyVersionId,
+            ProtocolProfileId = ClientBuildProfiles.Get(ClientBuildProfiles.LegacyVersionId).ProtocolProfileId,
         },
         ClientProtocolKind.V2012 => new ClientProtocolSettings
         {
@@ -46,8 +46,8 @@ public sealed record ClientProtocolSettings
         ClientProtocolKind.V2013 => new ClientProtocolSettings
         {
             Kind = kind,
-            VersionId = ClientBuildProfiles.ExperimentalVersionId,
-            ProtocolProfileId = ClientBuildProfiles.Get(ClientBuildProfiles.ExperimentalVersionId).ProtocolProfileId,
+            VersionId = ClientBuildProfiles.DefaultVersionId,
+            ProtocolProfileId = ClientBuildProfiles.Get(ClientBuildProfiles.DefaultVersionId).ProtocolProfileId,
         },
         ClientProtocolKind.Auto => Default with { Kind = ClientProtocolKind.Auto },
         _ => Default,
@@ -59,7 +59,7 @@ public sealed record ClientProtocolSettings
     public bool AcceptsVarintNpLogin => Kind is ClientProtocolKind.V2012 or ClientProtocolKind.V2013 or ClientProtocolKind.Auto;
     public bool Uses2012WorldEntryOpcodes => ProtocolProfileId == "26728906";
 
-    /// <summary>2.0.13 capture wire: compact EventFunc, u32 cutscene event ids, and 2.0.13 NpcAppear desc blocks.</summary>
+    /// <summary>2.0.13 capture wire: compact 0x8d15 EventFunc, u32 cutscene event ids, 0xe002/0xe004 cutscene ack (not i64 GroupRequest).</summary>
     public bool UsesOfficial2013Wire => Kind == ClientProtocolKind.V2013;
 }
 

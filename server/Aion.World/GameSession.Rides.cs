@@ -596,7 +596,7 @@ public sealed partial class GameSession
         return [stopped];
     }
 
-    /// <summary>A finished cast: the scroll is used up, 0x5619, then Telpo_Home  -  bound Kibelisk if any, else race home map.</summary>
+    /// <summary>A finished cast: the scroll is used up, 0x5619, then Telpo_Home вЂ” bound Kibelisk if any, else race home map.</summary>
     async Task<List<byte[]>> CompleteItemCastAsync(long now, CancellationToken ct)
     {
         if (itemCast is not { } cast || now < cast.DueMs) return [];

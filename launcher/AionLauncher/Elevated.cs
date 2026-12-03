@@ -74,7 +74,19 @@ static class Elevated
     static int HostsSession(string installFolder, IPAddress server, bool redirectConfigHosts = false)
     {
         var hosts = HostsFile.SystemPath;
-        File.WriteAllText(hosts, HostsFile.With(File.ReadAllText(hosts), server, redirectConfigHosts));
+        Log($"hosts-session start folder={installFolder} server={server} configHosts={redirectConfigHosts}");
+        foreach (var host in HostsFile.RedirectHostnames(redirectConfigHosts))
+            Log($"hosts-session redirect {host} -> {server}");
+        try
+        {
+            File.WriteAllText(hosts, HostsFile.With(File.ReadAllText(hosts), server, redirectConfigHosts));
+            Log("hosts-session wrote block");
+        }
+        catch (Exception error)
+        {
+            Log("hosts-session write failed: " + error.Message);
+            throw;
+        }
         FlushDns();
         try
         {
@@ -84,7 +96,12 @@ static class Elevated
         }
         finally
         {
-            File.WriteAllText(hosts, HostsFile.Without(File.ReadAllText(hosts)));
+            try
+            {
+                File.WriteAllText(hosts, HostsFile.Without(File.ReadAllText(hosts)));
+                Log("hosts-session removed block");
+            }
+            catch (Exception error) { Log("hosts-session cleanup failed: " + error.Message); }
             FlushDns();
         }
         return 0;
@@ -131,6 +148,7 @@ static class Elevated
 
     static void Log(string text)
     {
+        LauncherDiagnostics.Write("elevated", text);
         try { File.AppendAllText(Path.Combine(LauncherSettings.Folder, "elevated.log"), $"{DateTime.Now:s} {text}\r\n"); }
         catch (IOException) { }
     }
